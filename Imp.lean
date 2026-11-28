@@ -1,3 +1,13 @@
--- This module serves as the root of the `Imp` library.
--- Import modules here that should be built as part of the library.
-import Imp.Basic
+-- Root of the Imp library.
+-- Every module is imported here
+-- so `lake build` checks all of
+-- them.
+import Imp.Source.Syntax
+import Imp.Source.Semantics
+import Imp.Machine.Syntax
+import Imp.Machine.Semantics
+import Imp.Machine.Run
+import Imp.Compiler.Compile
+import Imp.Proofs.Steps
+import Imp.Proofs.Correct
+import Imp.Spec
