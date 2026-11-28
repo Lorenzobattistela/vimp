@@ -9,10 +9,10 @@ proved correct.
 
 ## The metric
 
-`lake exe bench` compiles 16 benchmark programs and runs each one on
-several inputs (57 runs in total). It prints the machine steps of each run
+`lake exe bench` compiles 22 benchmark programs and runs each one on
+several inputs (79 runs in total). It prints the machine steps of each run
 and the totals. The score is **`total steps`**, lower is better.
-`total size` (instructions emitted, summed over the 16 programs) breaks
+`total size` (instructions emitted, summed over the 22 programs) breaks
 ties. Every run must also be correct (`all correct: true`): the bench
 checks each output against a separate reference interpreter.
 

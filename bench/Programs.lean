@@ -20,6 +20,12 @@ import bench.Lang
 --               boolean chains
 --   redundant   dead code and
 --               useless writes
+--   open        loops that can't
+--               be replaced by a
+--               closed form (exit
+--               depends on data,
+--               step isn't 1, body
+--               branches, ...)
 
 open Bench
 
@@ -387,6 +393,137 @@ def deadCode : Benchmark where
     inputs  := [[("n", 0)], [("n", 10)], [("n", 100)]]
     outputs := ["s"]
 
+-- ---------------------------
+-- open
+-- ---------------------------
+-- Loops with no closed form in
+-- this language: the exit test
+-- depends on what the body
+-- computes, the counter doesn't
+-- move by 1, or the body
+-- branches. A compiler has to
+-- run them.
+
+-- k := how many terms of
+-- 1 + 2 + 3 + ... stay ≤ n.
+-- The exit depends on the sum.
+def triangle : Benchmark where
+    name    := "triangle"
+    group   := "open"
+    program := block [
+        asg "k" 0,
+        asg "s" 0,
+        loop (le (v "s" + v "k" + 1) (v "n")) (block [
+            asg "k" (v "k" + 1),
+            asg "s" (v "s" + v "k")
+        ])
+    ]
+    inputs  := [[("n", 0)], [("n", 10)], [("n", 100)], [("n", 5000)]]
+    outputs := ["k", "s"]
+
+-- s := 0 + 2 + 4 + ... below n.
+-- Step 2, and the counter is
+-- accumulated.
+def stepTwo : Benchmark where
+    name    := "step_two"
+    group   := "open"
+    program := block [
+        asg "s" 0,
+        asg "i" 0,
+        loop (lt (v "i") (v "n")) (block [
+            asg "s" (v "s" + v "i"),
+            asg "i" (v "i" + 2)
+        ])
+    ]
+    inputs  := [[("n", 0)], [("n", 9)], [("n", 100)], [("n", 401)]]
+    outputs := ["s", "i"]
+
+-- c := ⌊log₂ n⌋ + 1 (n ≥ 1):
+-- the counter doubles.
+def log2 : Benchmark where
+    name    := "log2"
+    group   := "open"
+    program := block [
+        asg "c" 0,
+        asg "p" 1,
+        loop (le (v "p") (v "n")) (block [
+            asg "p" (v "p" * 2),
+            asg "c" (v "c" + 1)
+        ])
+    ]
+    inputs  := [[("n", 1)], [("n", 100)], [("n", 1000000)]]
+    outputs := ["c", "p"]
+
+-- A counting loop whose body
+-- branches on the counter.
+def branchLoop : Benchmark where
+    name    := "branch_loop"
+    group   := "open"
+    program := block [
+        asg "a" 0,
+        asg "b" 0,
+        asg "i" 0,
+        loop (lt (v "i") (v "n")) (block [
+            ifElse (le (v "i") (v "k"))
+                (asg "a" (v "a" + 3))
+                (asg "b" (v "b" + v "i")),
+            asg "i" (v "i" + 1)
+        ])
+    ]
+    inputs  := [
+        [("n", 0), ("k", 5)],
+        [("n", 30), ("k", 10)],
+        [("n", 100), ("k", 99)],
+        [("n", 100), ("k", 0)]
+    ]
+    outputs := ["a", "b"]
+
+-- s := sum of the decimal digits
+-- of n. Division by 10 is an
+-- inner loop of subtractions.
+def digitSum : Benchmark where
+    name    := "digit_sum"
+    group   := "open"
+    program := block [
+        asg "s" 0,
+        loop (lt 0 (v "n")) (block [
+            -- q, r := n / 10, n % 10
+            asg "q" 0,
+            asg "r" (v "n"),
+            loop (le 10 (v "r")) (block [
+                asg "r" (v "r" - 10),
+                asg "q" (v "q" + 1)
+            ]),
+            asg "s" (v "s" + v "r"),
+            asg "n" (v "q")
+        ])
+    ]
+    inputs  := [[("n", 0)], [("n", 7)], [("n", 1234)], [("n", 4321)]]
+    outputs := ["s"]
+
+-- r := b^e mod m, reducing after
+-- every multiply. The reduction
+-- is a loop of subtractions.
+-- Needs m ≥ 1.
+def modPow : Benchmark where
+    name    := "mod_pow"
+    group   := "open"
+    program := block [
+        asg "r" 1,
+        loop (lt 0 (v "e")) (block [
+            asg "r" (v "r" * v "b"),
+            loop (le (v "m") (v "r"))
+                (asg "r" (v "r" - v "m")),
+            asg "e" (v "e" - 1)
+        ])
+    ]
+    inputs  := [
+        [("b", 2), ("e", 10), ("m", 1000)],
+        [("b", 7), ("e", 13), ("m", 11)],
+        [("b", 3), ("e", 40), ("m", 50)]
+    ]
+    outputs := ["r"]
+
 -- Every benchmark, in the order
 -- they are reported.
 def benchmarks : List Benchmark := [
@@ -394,5 +531,6 @@ def benchmarks : List Benchmark := [
     primes, isqrt, collatz, nestedLoops,
     gcd, constExpr, straightLine,
     clampMax, boolChain,
-    deadCode
+    deadCode,
+    triangle, stepTwo, log2, branchLoop, digitSum, modPow
 ]
