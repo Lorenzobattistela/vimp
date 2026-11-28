@@ -329,9 +329,20 @@ theorem Command.hold_post (c : Command) :
   | skip =>
     intro F s s' hF h
     exact Facts.hold_kill_exec (Facts.hold_kill _ hF) h
-  | assign =>
+  | assign x a =>
     intro F s s' hF h
-    exact Facts.hold_kill_exec (Facts.hold_kill _ hF) h
+    simp only [Command.post]
+    refine Facts.hold_append
+      (Facts.hold_kill_exec (Facts.hold_kill _ hF) h) ?_
+    cases h
+    split
+    · intro f hf; simp at hf
+    · rename_i hr
+      intro f hf
+      simp only [List.mem_singleton] at hf
+      subst hf
+      simp [Boolean.eval, Arithmetic.eval, State.set,
+        Arithmetic.eval_set_of_reads a x _ s (by simpa using hr)]
   | ifte =>
     intro F s s' hF h
     exact Facts.hold_kill_exec (Facts.hold_kill _ hF) h
@@ -421,7 +432,15 @@ theorem Command.exec_fx (F : List Boolean) (c : Command) :
     | ifFalse _ _ _ _ _ hf hy =>
       exact Exec.ifFalse _ _ _ _ _ (hb.trans hf)
         (ih1 (Facts.hold_append hF (Boolean.learn_hold b false hf)) hy)
-  | case9 F b c K ih =>
+  | case9 F b c hd =>
+    intro s s' hF h
+    have hb := Boolean.eval_dec hF b
+    rw [hd] at hb
+    cases h with
+    | whileFalse => exact Exec.skip _
+    | whileTrue _ _ _ _ _ ht _ _ =>
+      simp [Boolean.eval] at hb; simp_all
+  | case10 F b c _ K ih =>
     intro s s' hF h
     have hK := Facts.hold_kill c hF
     clear hF
@@ -438,12 +457,63 @@ theorem Command.exec_fx (F : List Boolean) (c : Command) :
         (ih (Facts.hold_append hK (Boolean.learn_hold b true ht)) h1)
         (ih' (Facts.hold_kill_exec hK h1) rfl)
     | _ => cases hw
-  | case10 F c =>
+  | case11 F c =>
     intro s s' _ h
     exact h
+
+-- Rewriting a loop body.
+theorem Command.exec_while_body {b : Boolean} {c c' : Command}
+    (hc : ∀ {s s'}, Exec c s s' → Exec c' s s')
+    {s s' : State} (h : Exec (.whil b c) s s') :
+    Exec (.whil b c') s s' := by
+  generalize hw : Command.whil b c = w at h
+  induction h with
+  | whileFalse _ _ _ hb => cases hw; exact Exec.whileFalse _ _ _ hb
+  | whileTrue _ _ _ _ _ hb h1 _ _ ih2 =>
+    cases hw
+    exact Exec.whileTrue _ _ _ _ _ hb (hc h1) (ih2 rfl)
+  | _ => cases hw
+
+-- Moving seqs right keeps runs.
+theorem Command.exec_app (a : Command) :
+    ∀ (r : Command) {s s' : State},
+      Exec (.seq a r) s s' → Exec (a.app r) s s' := by
+  induction a with
+  | seq a b _ ihb =>
+    intro r s s' h
+    cases h with
+    | seq _ s1 _ _ _ h1 h2 =>
+      cases h1 with
+      | seq _ s2 _ _ _ ha hb =>
+        exact Exec.seq _ _ _ _ _ ha (ihb r (Exec.seq _ _ _ _ _ hb h2))
+  | skip => intro r s s' h; exact h
+  | assign => intro r s s' h; exact h
+  | ifte => intro r s s' h; exact h
+  | whil => intro r s s' h; exact h
+
+theorem Command.exec_ra (c : Command) :
+    ∀ {s s' : State}, Exec c s s' → Exec c.ra s s' := by
+  induction c with
+  | seq c1 c2 ih1 ih2 =>
+    intro s s' h
+    cases h with
+    | seq _ s1 _ _ _ h1 h2 =>
+      exact Command.exec_app _ _
+        (Exec.seq _ _ _ _ _ (ih1 h1) (ih2 h2))
+  | ifte b c1 c2 ih1 ih2 =>
+    intro s s' h
+    cases h with
+    | ifTrue _ _ _ _ _ ht hx => exact Exec.ifTrue _ _ _ _ _ ht (ih1 hx)
+    | ifFalse _ _ _ _ _ hf hy => exact Exec.ifFalse _ _ _ _ _ hf (ih2 hy)
+  | whil b c ih =>
+    intro s s' h
+    exact Command.exec_while_body ih h
+  | skip => intro s s' h; exact h
+  | assign => intro s s' h; exact h
 
 -- Every run of c is a run of
 -- c.facts.
 theorem Command.exec_facts {c : Command} {s s' : State}
     (h : Exec c s s') : Exec c.facts s s' :=
-  Command.exec_fx [] c (by intro f hf; simp at hf) h
+  Command.exec_fx [] c.ra (by intro f hf; simp at hf)
+    (Command.exec_ra c h)

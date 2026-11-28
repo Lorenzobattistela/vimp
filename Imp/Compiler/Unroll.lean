@@ -129,18 +129,40 @@ def Command.unroll1 (b : Boolean) (c : Command) :
         else none
     | none => none
 
--- Unroll up to n times.
-def Command.unrollLoop : Nat → Boolean → Command → Command
+-- if b then c, unless c is a
+-- loop on its own.
+def Command.guard (b : Boolean) (c : Command) : Command :=
+    match c with
+    | whil _ _ => c
+    | _ => ifte b c skip
+
+-- Unroll up to n times. With g,
+-- the two biggest steps (while
+-- b₁₆ ; if b₈) go under if b₈:
+-- with fewer than 8 runs left,
+-- one test instead of two.
+def Command.unrollLoop (g : Bool) : Nat → Boolean → Command → Command
     | 0, b, c => whil b c
     | n + 1, b, c =>
         match unroll1 b c with
         | some (b2, c2) =>
-            seq (unrollLoop n b2 c2) (ifte b c skip)
+            let r := unrollLoop g n b2 c2
+            let r := if g ∧ n = 1 then guard b2 r else r
+            seq r (ifte b c skip)
         | none => whil b c
 
--- The pass, bottom-up.
-def Command.unroll : Command → Command
-    | seq c1 c2 => seq c1.unroll c2.unroll
-    | ifte b c1 c2 => ifte b c1.unroll c2.unroll
-    | whil b c => unrollLoop 4 b c.unroll
+-- The pass, bottom-up; l loops
+-- around. Loops inside two
+-- others tend to run few times:
+-- they get 8 runs per pass, not
+-- 16.
+def Command.unrollAt (l : Nat) : Command → Command
+    | seq c1 c2 => seq (unrollAt l c1) (unrollAt l c2)
+    | ifte b c1 c2 => ifte b (unrollAt l c1) (unrollAt l c2)
+    | whil b c =>
+        if l < 2 then unrollLoop true 4 b (unrollAt (l + 1) c)
+        else unrollLoop false 3 b (unrollAt (l + 1) c)
     | c => c
+
+def Command.unroll (c : Command) : Command :=
+    c.unrollAt 0

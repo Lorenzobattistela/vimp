@@ -99,6 +99,16 @@ theorem Boolean.eval_mkLeq (s : State) (a b : Arithmetic) :
     · simp [Boolean.eval, Arithmetic.eval]; omega
     · rw [Boolean.leq_true]; simp only [Arithmetic.eval]; omega
   · split
+    · rename_i a' c' h
+      rw [Boolean.leq_true, Arithmetic.mkMul_eval]
+      simp only [Arithmetic.eval]
+      rw [Arithmetic.base_eval s b, Arithmetic.base_eval s c', h,
+        Nat.mul_add]
+      omega
+    · rw [Boolean.leq_true, Arithmetic.mkAdd_eval]
+      simp only [Arithmetic.eval]
+      omega
+  · split
     · rename_i h
       rw [Boolean.leq_true]
       simp only [Arithmetic.eval]

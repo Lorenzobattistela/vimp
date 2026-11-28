@@ -62,11 +62,56 @@ def Terms.emit : Terms → Nat → Arithmetic
     | [], c => num c
     | (t, k) :: L, c => mkAdd (mkMul t (num k)) (Terms.emit L c)
 
--- The smaller of the folded
--- form and the sum form.
+-- t as x * q: q.
+def Arithmetic.quo (x : String) : Arithmetic → Option Arithmetic
+    | var y => if y = x then some (num 1) else none
+    | mul (var y) u => if y = x then some u else none
+    | mul u (var y) => if y = x then some u else none
+    | _ => none
+
+-- Terms that are x * q (as q),
+-- and the others.
+def Terms.part (x : String) : Terms → Terms × Terms
+    | [] => ([], [])
+    | (t, k) :: L =>
+        match t.quo x, Terms.part x L with
+        | some q, (P, R) => ((q, k) :: P, R)
+        | none, (P, R) => (P, (t, k) :: R)
+
+-- x * (P) + (R + c): the terms
+-- with x as a factor share it.
+def Terms.factor (A : Terms) (c : Nat) (x : String) : Arithmetic :=
+    match Terms.part x A with
+    | (P, R) =>
+        (mkAdd (mkMul (var x) (Terms.emit P 0)) (Terms.emit R c)).fold
+
+-- Variables that are a factor
+-- of some term.
+def Terms.facs : Terms → List String
+    | [] => []
+    | (var y, _) :: L => y :: Terms.facs L
+    | (mul (var y) (var z), _) :: L => y :: z :: Terms.facs L
+    | (mul (var y) _, _) :: L => y :: Terms.facs L
+    | (mul _ (var y), _) :: L => y :: Terms.facs L
+    | _ :: L => Terms.facs L
+
+-- The smallest of e and the
+-- forms factored by each of xs.
+def Terms.pick (A : Terms) (c : Nat) : List String → Arithmetic → Arithmetic
+    | [], e => e
+    | x :: xs, e =>
+        let g := Terms.factor A c x
+        Terms.pick A c xs (if g.sz < e.sz then g else e)
+
+-- The smallest of the folded
+-- form, the sum form, and the
+-- sum form with a common
+-- factor taken out:
+-- s + i*j*16 + i*120 becomes
+-- s + i * (j*16 + 120).
 def Arithmetic.norm (a : Arithmetic) : Arithmetic :=
     let f := a.fold
     match f.lin with
     | (A, c) =>
-        let e := (Terms.emit A c).fold
+        let e := Terms.pick A c (Terms.facs A) (Terms.emit A c).fold
         if e.sz < f.sz then e else f

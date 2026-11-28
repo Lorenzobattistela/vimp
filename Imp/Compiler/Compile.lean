@@ -6,6 +6,7 @@ import Imp.Compiler.Facts
 import Imp.Compiler.Close
 import Imp.Compiler.Split
 import Imp.Compiler.Unroll
+import Imp.Compiler.Lil
 
 -- The compiler: IMP to machine
 -- code.
@@ -256,7 +257,9 @@ def Command.emit : Command → List MachineInstruction
             Bf ++ Cb ++ Bt
 
 -- The compiler: simplify the
--- source (Command.opt), close
+-- source (Command.opt), split
+-- loops of one if into loops in
+-- a loop (Command.lil), close
 -- counting loops
 -- (Command.close), then
 -- propagate constants and peel
@@ -268,8 +271,10 @@ def Command.emit : Command → List MachineInstruction
 -- close the loops that made
 -- closable, use facts from
 -- conditions (Command.facts),
--- simplify, unroll loops of
--- assignments (Command.unroll),
--- simplify again and emit.
+-- propagate constants again,
+-- simplify, close loops, unroll
+-- loops of assignments
+-- (Command.unroll), simplify
+-- again and emit.
 def Command.compile (c : Command) : List MachineInstruction :=
-    c.opt.close.cprop.opt.close.split.opt.close.facts.opt.unroll.opt.emit
+    c.opt.lil.close.cprop.opt.close.split.opt.close.facts.cprop.opt.close.unroll.opt.emit

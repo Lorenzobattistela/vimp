@@ -8,6 +8,7 @@ import Imp.Proofs.Facts
 import Imp.Proofs.Close
 import Imp.Proofs.Split
 import Imp.Proofs.Unroll
+import Imp.Proofs.Lil
 
 -- Compiler correctness.
 
@@ -719,9 +720,10 @@ theorem Command.compile_correct
       ⟨0, st, s⟩
       ⟨c.compile.length, st, s'⟩ :=
   Command.emit_correct'
-    c.opt.close.cprop.opt.close.split.opt.close.facts.opt.unroll.opt
-    (Command.exec_opt (Command.exec_unroll _ (Command.exec_opt
+    c.opt.lil.close.cprop.opt.close.split.opt.close.facts.cprop.opt.close.unroll.opt
+    (Command.exec_opt (Command.exec_unroll _ (Command.exec_close
+      (Command.exec_opt (Command.exec_cprop
       (Command.exec_facts (Command.exec_close
       (Command.exec_opt (Command.exec_split _
         (Command.exec_close (Command.exec_opt (Command.exec_cprop
-          (Command.exec_close (Command.exec_opt h)))))))))))) st
+          (Command.exec_close (Command.exec_lil _ (Command.exec_opt h))))))))))))))) st

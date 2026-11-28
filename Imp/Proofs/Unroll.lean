@@ -253,9 +253,24 @@ theorem Command.exec_unroll1 {b b2 : Boolean} {c c2 : Command}
     · simp at hu
   · simp at hu
 
-theorem Command.exec_unrollLoop (n : Nat) :
+-- A guard on code that runs
+-- like while b do c.
+theorem Command.exec_guard {b : Boolean} {c0 c : Command}
+    {s s' : State} (hw : Exec (.whil b c0) s s')
+    (h : Exec c s s') : Exec (Command.guard b c) s s' := by
+  unfold Command.guard
+  split
+  · exact h
+  · cases e : b.eval s
+    · cases hw with
+      | whileFalse => exact Exec.ifFalse _ _ _ _ _ e (Exec.skip _)
+      | whileTrue _ _ _ _ _ ht _ _ => simp [e] at ht
+    · exact Exec.ifTrue _ _ _ _ _ e h
+
+theorem Command.exec_unrollLoop (g : Bool) (n : Nat) :
     ∀ {b : Boolean} {c : Command} {s s' : State},
-      Exec (.whil b c) s s' → Exec (Command.unrollLoop n b c) s s' := by
+      Exec (.whil b c) s s' →
+      Exec (Command.unrollLoop g n b c) s s' := by
   induction n with
   | zero => intro b c s s' h; exact h
   | succ n ih =>
@@ -264,26 +279,44 @@ theorem Command.exec_unrollLoop (n : Nat) :
     split
     · rename_i b2 c2 hu
       cases Command.exec_unroll1 hu h with
-      | seq _ m _ _ _ e1 e2 => exact Exec.seq _ _ _ _ _ (ih e1) e2
+      | seq _ m _ _ _ e1 e2 =>
+        refine Exec.seq _ _ _ _ _ ?_ e2
+        split
+        · exact Command.exec_guard e1 (ih e1)
+        · exact ih e1
     · exact h
+
+-- Every run of c is a run of
+-- c.unrollAt l.
+theorem Command.exec_unrollAt (c : Command) :
+    ∀ (l : Nat) {s s' : State}, Exec c s s' →
+      Exec (c.unrollAt l) s s' := by
+  induction c with
+  | seq c1 c2 ih1 ih2 =>
+    intro l s s' h
+    cases h with
+    | seq _ s1 _ _ _ h1 h2 =>
+      exact Exec.seq _ _ _ _ _ (ih1 l h1) (ih2 l h2)
+  | ifte b c1 c2 ih1 ih2 =>
+    intro l s s' h
+    cases h with
+    | ifTrue _ _ _ _ _ ht hx =>
+      exact Exec.ifTrue _ _ _ _ _ ht (ih1 l hx)
+    | ifFalse _ _ _ _ _ hf hy =>
+      exact Exec.ifFalse _ _ _ _ _ hf (ih2 l hy)
+  | whil b c ih =>
+    intro l s s' h
+    simp only [Command.unrollAt]
+    split
+    · exact Command.exec_unrollLoop _ _
+        (Command.exec_while_body (ih (l + 1)) h)
+    · exact Command.exec_unrollLoop _ _
+        (Command.exec_while_body (ih (l + 1)) h)
+  | skip => intro l s s' h; exact h
+  | assign => intro l s s' h; exact h
 
 -- Every run of c is a run of
 -- c.unroll.
 theorem Command.exec_unroll (c : Command) :
-    ∀ {s s' : State}, Exec c s s' → Exec c.unroll s s' := by
-  induction c with
-  | seq c1 c2 ih1 ih2 =>
-    intro s s' h
-    cases h with
-    | seq _ s1 _ _ _ h1 h2 =>
-      exact Exec.seq _ _ _ _ _ (ih1 h1) (ih2 h2)
-  | ifte b c1 c2 ih1 ih2 =>
-    intro s s' h
-    cases h with
-    | ifTrue _ _ _ _ _ ht hx => exact Exec.ifTrue _ _ _ _ _ ht (ih1 hx)
-    | ifFalse _ _ _ _ _ hf hy => exact Exec.ifFalse _ _ _ _ _ hf (ih2 hy)
-  | whil b c ih =>
-    intro s s' h
-    exact Command.exec_unrollLoop _ (Command.exec_while_body ih h)
-  | skip => intro s s' h; exact h
-  | assign => intro s s' h; exact h
+    ∀ {s s' : State}, Exec c s s' → Exec c.unroll s s' :=
+  fun h => Command.exec_unrollAt c 0 h

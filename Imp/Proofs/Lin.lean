@@ -93,10 +93,83 @@ theorem Terms.emit_eval (s : State) :
     rw [Nat.mul_comm (t.eval s) k]
     omega
 
+theorem Arithmetic.quo_eval (s : State) (x : String) :
+    ∀ (t q : Arithmetic), t.quo x = some q →
+      t.eval s = s x * q.eval s := by
+  intro t q h
+  unfold Arithmetic.quo at h
+  split at h
+  · split at h
+    · rename_i y h1
+      subst h1
+      cases h
+      simp [Arithmetic.eval]
+    · simp at h
+  · split at h
+    · rename_i y u h1
+      subst h1
+      cases h
+      simp [Arithmetic.eval]
+    · simp at h
+  · split at h
+    · rename_i u y _ h1
+      subst h1
+      cases h
+      simp [Arithmetic.eval, Nat.mul_comm]
+    · simp at h
+  · simp at h
+
+theorem Terms.part_ev (s : State) (x : String) :
+    ∀ A : Terms, Terms.ev s A =
+      s x * Terms.ev s (Terms.part x A).1 +
+        Terms.ev s (Terms.part x A).2
+  | [] => by simp [Terms.part, Terms.ev]
+  | (t, k) :: L => by
+    have ih := Terms.part_ev s x L
+    simp only [Terms.part]
+    split
+    · rename_i q P R hq hp
+      simp only [hp] at ih
+      simp only [Terms.ev, Arithmetic.quo_eval s x t q hq, ih,
+        Nat.mul_add]
+      rw [Nat.mul_left_comm]
+      omega
+    · rename_i P R hq hp
+      simp only [hp] at ih
+      simp only [Terms.ev, ih]
+      omega
+
+theorem Terms.factor_eval (s : State) (A : Terms) (c : Nat)
+    (x : String) :
+    (Terms.factor A c x).eval s = Terms.ev s A + c := by
+  unfold Terms.factor
+  have h := Terms.part_ev s x A
+  split
+  rename_i P R hp
+  rw [hp] at h
+  simp only at h
+  rw [fold_eval, mkAdd_eval, mkMul_eval, Terms.emit_eval,
+    Terms.emit_eval, h]
+  simp [Arithmetic.eval]
+  omega
+
+theorem Terms.pick_eval (s : State) (A : Terms) (c : Nat) :
+    ∀ (xs : List String) (e : Arithmetic),
+      e.eval s = Terms.ev s A + c →
+      (Terms.pick A c xs e).eval s = Terms.ev s A + c
+  | [], e, h => h
+  | x :: xs, e, h => by
+    simp only [Terms.pick]
+    apply Terms.pick_eval s A c xs
+    split
+    · exact Terms.factor_eval s A c x
+    · exact h
+
 theorem Arithmetic.norm_eval (s : State) (a : Arithmetic) :
     a.norm.eval s = a.eval s := by
   unfold Arithmetic.norm
   dsimp only
   split
-  · rw [fold_eval, Terms.emit_eval, lin_eval, fold_eval]
+  · rw [Terms.pick_eval s _ _ _ _
+      (by rw [fold_eval, Terms.emit_eval]), lin_eval, fold_eval]
   · rw [fold_eval]

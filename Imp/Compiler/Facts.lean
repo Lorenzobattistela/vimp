@@ -26,7 +26,9 @@ import Imp.Compiler.Peel
 --      else c₂ ; r
 -- when each copy of r, under
 -- its branch's facts, gets
--- smaller.
+-- smaller (and the copies stay
+-- small). A loop whose test the
+-- facts make false is dropped.
 
 open Arithmetic Boolean Command
 
@@ -157,10 +159,15 @@ def Boolean.dec (F : List Boolean) : Boolean → Boolean
 def Facts.kill (F : List Boolean) (c : Command) : List Boolean :=
     F.filter fun f => f.vars.all fun y => !c.writes y
 
--- Facts that hold after c.
+-- Facts that hold after c. After
+-- x := a, with a not reading x,
+-- x = a holds.
 def Command.post (F : List Boolean) : Command → List Boolean
     | whil b c => Facts.kill F c ++ b.learn false
     | seq c1 c2 => post (post F c1) c2
+    | assign x a =>
+        Facts.kill F (assign x a) ++
+        (if a.reads x then [] else [eq (var x) a])
     | c => Facts.kill F c
 
 -- Rough code size, to judge a
@@ -199,7 +206,8 @@ def Command.fx (F : List Boolean) : Command → Command
             let r0 := fx (Facts.kill F (ifte b x y)) r
             let p1 := fx F1 (seq x r)
             let p2 := fx F2 (seq y r)
-            if p1.sz + p2.sz < x1.sz + y1.sz + 2 * r0.sz
+            if p1.sz + p2.sz < x1.sz + y1.sz + 2 * r0.sz ∧
+                p1.sz + p2.sz ≤ 80
             then ifte b' p1 p2
             else seq (ifte b' x1 y1) r0
     | seq c1 c2 => seq (fx F c1) (fx (post F c1) c2)
@@ -210,11 +218,30 @@ def Command.fx (F : List Boolean) : Command → Command
         | b' => ifte b' (fx (F ++ b.learn true) x)
                     (fx (F ++ b.learn false) y)
     | whil b c =>
-        let K := Facts.kill F c
-        whil (b.dec K) (fx (K ++ b.learn true) c)
+        match b.dec F with
+        | fal => skip
+        | _ =>
+            let K := Facts.kill F c
+            whil (b.dec K) (fx (K ++ b.learn true) c)
     | c => c
 termination_by c => sizeOf c
 
+-- c₁ ; r, with the seqs of c₁
+-- moved to the right.
+def Command.app : Command → Command → Command
+    | seq a b, r => seq a (app b r)
+    | c, r => seq c r
+
+-- All seqs to the right:
+-- (a ; b) ; c => a ; (b ; c),
+-- so an if is seen with the
+-- code after it.
+def Command.ra : Command → Command
+    | seq c1 c2 => app c1.ra c2.ra
+    | ifte b c1 c2 => ifte b c1.ra c2.ra
+    | whil b c => whil b c.ra
+    | c => c
+
 -- Start with no facts.
 def Command.facts (c : Command) : Command :=
-    c.fx []
+    c.ra.fx []

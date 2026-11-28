@@ -42,6 +42,7 @@ def Boolean.mkEq (a b : Arithmetic) : Boolean :=
 --   n ≤ a - m   => n + m ≤ a
 --   n ≤ a + m   => n - m ≤ a
 --   a + m ≤ n   => a ≤ n - m
+--   a - c ≤ b   => a ≤ b + c
 --   y*k ≤ b - y*j
 --     => y * (k + j) ≤ b
 def Boolean.mkLeq (a b : Arithmetic) : Boolean :=
@@ -54,6 +55,10 @@ def Boolean.mkLeq (a b : Arithmetic) : Boolean :=
         if n ≤ m then tru else leq (.num (n - m)) a
     | .add a (.num m), .num n =>
         if n < m then fal else leq a (.num (n - m))
+    | .sub a c, b =>
+        if c.base = b.base
+        then leq a (Arithmetic.mkMul b.base (.num (b.coef + c.coef)))
+        else leq a (Arithmetic.mkAdd b c)
     | a, .sub b c =>
         if c.base = a.base ∧ a.coef ≠ 0
         then leq (.mul a.base (.num (a.coef + c.coef))) b

@@ -476,19 +476,6 @@ theorem Command.exec_splitLoop (n : Nat) :
         exact Exec.seq _ _ _ _ _ (ih h1) (ih h2)
     · exact Command.exec_bound _ h
 
--- Rewriting a loop body.
-theorem Command.exec_while_body {b : Boolean} {c c' : Command}
-    (hc : ∀ {s s'}, Exec c s s' → Exec c' s s')
-    {s s' : State} (h : Exec (.whil b c) s s') :
-    Exec (.whil b c') s s' := by
-  generalize hw : Command.whil b c = w at h
-  induction h with
-  | whileFalse _ _ _ hb => cases hw; exact Exec.whileFalse _ _ _ hb
-  | whileTrue _ _ _ _ _ hb h1 _ _ ih2 =>
-    cases hw
-    exact Exec.whileTrue _ _ _ _ _ hb (hc h1) (ih2 rfl)
-  | _ => cases hw
-
 -- Every run of c is a run of
 -- c.split.
 theorem Command.exec_split (c : Command) :
