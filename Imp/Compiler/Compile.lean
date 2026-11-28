@@ -2,6 +2,7 @@ import Imp.Source.Syntax
 import Imp.Machine.Syntax
 import Imp.Compiler.Simp
 import Imp.Compiler.Peel
+import Imp.Compiler.Facts
 
 -- The compiler: IMP to machine
 -- code.
@@ -254,7 +255,9 @@ def Command.emit : Command → List MachineInstruction
 -- The compiler: simplify the
 -- source (Command.opt), then
 -- propagate constants and peel
--- loops (Command.cprop), then
+-- loops (Command.cprop),
+-- simplify, use facts from
+-- conditions (Command.facts),
 -- simplify again and emit.
 def Command.compile (c : Command) : List MachineInstruction :=
-    c.opt.cprop.opt.emit
+    c.opt.cprop.opt.facts.opt.emit
