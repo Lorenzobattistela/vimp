@@ -3,6 +3,7 @@ import Imp.Compiler.Compile
 import Imp.Proofs.Steps
 import Imp.Proofs.Fold
 import Imp.Proofs.Simp
+import Imp.Proofs.Peel
 
 -- Compiler correctness.
 
@@ -695,8 +696,9 @@ theorem Command.emit_correct'
       exact Command.while_test b c hk ih h2 st
 
 -- The form used by Spec:
--- simplify, then emit. A run of
--- c is a run of c.opt, and
+-- simplify, peel, simplify,
+-- then emit. A run of c is a
+-- run of c.opt.cprop.opt, and
 -- emit is correct for that.
 theorem Command.compile_correct
     {c : Command} {s s' : State}
@@ -705,5 +707,6 @@ theorem Command.compile_correct
     Steps c.compile
       ⟨0, st, s⟩
       ⟨c.compile.length, st, s'⟩ :=
-  Command.emit_correct' c.opt
-    (Command.exec_opt h) st
+  Command.emit_correct' c.opt.cprop.opt
+    (Command.exec_opt (Command.exec_cprop
+      (Command.exec_opt h))) st
