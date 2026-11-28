@@ -48,6 +48,9 @@ existing=()
 for p in "${locked[@]}"; do
   [ -e "$p" ] && existing+=("$p")
 done
+# Snapshots are written by every
+# bench run, so they're exempt.
+existing+=(":(exclude)bench/snapshots")
 git diff --quiet "$ref" -- "${existing[@]}" \
   || fail "locked files changed: $(git diff --name-only "$ref" -- "${existing[@]}" | tr '\n' ' ')"
 untracked=$(git ls-files --others --exclude-standard -- "${existing[@]}")

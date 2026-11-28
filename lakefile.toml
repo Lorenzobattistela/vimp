@@ -8,3 +8,11 @@ name = "Imp"
 [[lean_exe]]
 name = "vimp"
 root = "Main"
+
+[[lean_lib]]
+name = "Bench"
+roots = ["bench.Lang", "bench.Reference", "bench.Programs"]
+
+[[lean_exe]]
+name = "bench"
+root = "bench.Main"
