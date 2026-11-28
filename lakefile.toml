@@ -1,0 +1,10 @@
+name = "vimp"
+version = "0.1.0"
+defaultTargets = ["vimp"]
+
+[[lean_lib]]
+name = "Imp"
+
+[[lean_exe]]
+name = "vimp"
+root = "Main"
