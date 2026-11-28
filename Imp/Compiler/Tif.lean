@@ -17,7 +17,14 @@ import Imp.Compiler.Sink
 -- loop after the if, whose
 -- test x makes false: x alone
 -- (the loop stays in y's
--- copy).
+-- copy). Same for z := e after
+-- the if, when the values x
+-- gives make e just z (as
+-- c := c + p after p := 0):
+-- x alone. The copies go at
+-- the end of x and y, so an if
+-- that ends x is seen with
+-- them, and threads too.
 --
 -- while b do c ; if g X Y ; r
 -- becomes
@@ -80,7 +87,9 @@ def Tif.dec (G : List Boolean) (q : Boolean) : Boolean :=
 -- test is decided and that
 -- branch is small; skip, if c
 -- is a loop whose test G makes
--- false. Else c.
+-- false, or z := e with e just
+-- z by the values in G. Else
+-- c.
 def Tif.pick (G : List Boolean) : Command → Command
     | ifte g X Y =>
         match Tif.dec G g with
@@ -91,6 +100,9 @@ def Tif.pick (G : List Boolean) : Command → Command
         match Tif.dec G g with
         | fal => skip
         | _ => whil g X
+    | assign z e =>
+        if (e.subst (Facts.val G)).fold = var z then skip
+        else assign z e
     | c => c
 
 -- Sizes, for termination.
@@ -106,6 +118,9 @@ theorem Tif.sizeOf_pick (G : List Boolean) (c : Command) :
   | whil g X =>
     simp only [Tif.pick]
     split <;> simp <;> omega
+  | assign z e =>
+    simp only [Tif.pick]
+    split <;> simp <;> omega
   | _ => simp [Tif.pick]
 
 theorem Tif.sizeOf_hd (c : Command) :
@@ -115,6 +130,16 @@ theorem Tif.sizeOf_hd (c : Command) :
 theorem Tif.sizeOf_tl (c : Command) :
     sizeOf (Tif.tl c) ≤ sizeOf c := by
   cases c <;> simp [Tif.tl] <;> omega
+
+-- Moving seqs right keeps the
+-- size.
+theorem Command.sizeOf_app (c r : Command) :
+    sizeOf (c.app r) = 1 + sizeOf c + sizeOf r := by
+  induction c generalizing r with
+  | seq a b _ ihb =>
+    simp only [Command.app, Command.seq.sizeOf_spec, ihb]
+    omega
+  | _ => simp [Command.app]
 
 -- The pass, under facts F.
 def Command.tif (F : List Boolean) : Command → Command
@@ -130,8 +155,8 @@ def Command.tif (F : List Boolean) : Command → Command
                 seq (tif F (ifte b x y))
                     (tif ((ifte b x y).post F) t)
             else
-                seq (ifte (Tif.dec F b) (tif F1 (seq x h1))
-                        (tif F2 (seq y h2)))
+                seq (ifte (Tif.dec F b) (tif F1 (x.app h1))
+                        (tif F2 (y.app h2)))
                     (tif (h.post ((ifte b x y).post F))
                         (Tif.tl t))
         | whil b c =>
@@ -170,6 +195,8 @@ decreasing_by
     all_goals first
       | (simp_wf; omega)
       | (simp_wf
+         have := Command.sizeOf_app x (Tif.pick (x.post (F ++ b.learn true)) (Tif.hd t))
+         have := Command.sizeOf_app y (Tif.pick (y.post (F ++ b.learn false)) (Tif.hd t))
          have := Tif.sizeOf_pick (x.post (F ++ b.learn true)) (Tif.hd t)
          have := Tif.sizeOf_pick (y.post (F ++ b.learn false)) (Tif.hd t)
          have := Tif.sizeOf_hd t

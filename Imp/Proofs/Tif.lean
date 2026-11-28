@@ -117,6 +117,18 @@ theorem Tif.exec_pick {G : List Boolean} {c : Command} {s s' : State}
       | whileTrue _ _ _ _ _ ht _ _ =>
         simp [Boolean.eval] at hg; simp_all
     · exact h
+  | assign z e =>
+    simp only [Tif.pick]
+    split
+    · rename_i he
+      cases h
+      have := Arithmetic.fold_eval s (e.subst (Facts.val G))
+      rw [he, Arithmetic.eval_subst (Facts.val_agree hG)] at this
+      rw [← this]
+      simp only [Arithmetic.eval]
+      rw [State.set_self]
+      exact Exec.skip _
+    · exact h
   | _ => simpa [Tif.pick] using h
 
 -- The pass keeps every run.
@@ -144,14 +156,14 @@ theorem Command.exec_tif (F : List Boolean) (c : Command) :
         have hF1 : Facts.Hold F1 s :=
           Facts.hold_append hF (Boolean.learn_hold b true ht)
         exact Exec.ifTrue _ _ _ _ _ (hb.trans ht)
-          (ih3 hF1 (Exec.seq _ _ _ _ _ hx
-            (Tif.exec_pick (Command.hold_post x F1 hF1 hx) eh)))
+          (ih3 hF1 (Command.exec_app _ _ (Exec.seq _ _ _ _ _ hx
+            (Tif.exec_pick (Command.hold_post x F1 hF1 hx) eh))))
       | ifFalse _ _ _ _ _ hf hy =>
         have hF2 : Facts.Hold F2 s :=
           Facts.hold_append hF (Boolean.learn_hold b false hf)
         exact Exec.ifFalse _ _ _ _ _ (hb.trans hf)
-          (ih2 hF2 (Exec.seq _ _ _ _ _ hy
-            (Tif.exec_pick (Command.hold_post y F2 hF2 hy) eh)))
+          (ih2 hF2 (Command.exec_app _ _ (Exec.seq _ _ _ _ _ hy
+            (Tif.exec_pick (Command.hold_post y F2 hF2 hy) eh))))
   | case3 F t b c _ _ _ _ ih2 ih1 =>
     intro s s' hF h
     cases h with

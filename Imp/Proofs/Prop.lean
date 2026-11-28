@@ -80,9 +80,9 @@ theorem Known.holds_kill_exec {L : Known} {c : Command}
   exact hs p hp
 
 -- Propagation keeps every run.
-theorem Command.exec_prop (c : Command) :
+theorem Command.exec_prop (o : Bool) (c : Command) :
     ∀ (L : Known) {s s' : State}, Exec c s s' → L.Holds s →
-      Exec (c.prop L).1 s s' ∧ (c.prop L).2.Holds s' := by
+      Exec (c.prop o L).1 s s' ∧ (c.prop o L).2.Holds s' := by
   induction c with
   | skip =>
     intro L s s' h hL
@@ -142,7 +142,7 @@ theorem Command.exec_prop (c : Command) :
     have hloop : ∀ {s s' : State}, Exec (.whil b c) s s' →
         (L.kill c).Holds s →
         Exec (.whil ((b.subst (L.kill c).get).simp)
-          (c.prop (L.kill c)).1) s s' ∧ (L.kill c).Holds s' := by
+          (c.prop o (L.kill c)).1) s s' ∧ (L.kill c).Holds s' := by
       intro s s' h
       generalize hw : Command.whil b c = w at h
       induction h with
@@ -176,17 +176,43 @@ theorem Command.exec_prop (c : Command) :
     · have hK := Known.holds_filter (fun p => !c.writes p.1) hL
       split
       · have hb := Boolean.eval_subst_simp (Known.agree hL) b
-        cases h with
-        | whileFalse _ _ _ hf =>
-          exact ⟨Exec.ifFalse _ _ _ _ _ (hb.trans hf) (Exec.skip _), hK⟩
-        | whileTrue _ s1 _ _ _ ht h1 h2 =>
-          have r := hloop h2 (Known.holds_kill_exec hK h1)
-          exact ⟨Exec.ifTrue _ _ _ _ _ (hb.trans ht)
-            (Exec.seq _ _ _ _ _ (ih L h1 hL).1 r.1), r.2⟩
+        split
+        · rename_i hf0
+          cases h with
+          | whileFalse _ _ _ hf =>
+            exact ⟨Exec.ifFalse _ _ _ _ _ (hb.trans hf)
+              (Exec.skip _), hK⟩
+          | whileTrue _ s1 _ _ _ ht h1 h2 =>
+            have r := ih L h1 hL
+            have hb1 := Boolean.eval_subst_simp (Known.agree r.2) b
+            rw [hf0] at hb1
+            cases h2 with
+            | whileFalse =>
+              exact ⟨Exec.ifTrue _ _ _ _ _ (hb.trans ht) r.1,
+                Known.holds_kill_exec hK h1⟩
+            | whileTrue _ _ _ _ _ ht2 _ _ =>
+              simp [Boolean.eval] at hb1
+              simp_all
+        · split
+          · exact hloop h hK
+          · cases h with
+            | whileFalse _ _ _ hf =>
+              exact ⟨Exec.ifFalse _ _ _ _ _ (hb.trans hf)
+                (Exec.skip _), hK⟩
+            | whileTrue _ s1 _ _ _ ht h1 h2 =>
+              have r := hloop h2 (Known.holds_kill_exec hK h1)
+              exact ⟨Exec.ifTrue _ _ _ _ _ (hb.trans ht)
+                (Exec.seq _ _ _ _ _ (ih L h1 hL).1 r.1), r.2⟩
       · exact hloop h hK
 
 -- Every run of c is a run of
 -- c.kprop.
 theorem Command.exec_kprop {c : Command} {s s' : State}
     (h : Exec c s s') : Exec c.kprop s s' :=
-  (Command.exec_prop c [] h (by intro p hp; simp at hp)).1
+  (Command.exec_prop false c [] h (by intro p hp; simp at hp)).1
+
+-- Every run of c is a run of
+-- c.kprop1.
+theorem Command.exec_kprop1 {c : Command} {s s' : State}
+    (h : Exec c s s') : Exec c.kprop1 s s' :=
+  (Command.exec_prop true c [] h (by intro p hp; simp at hp)).1

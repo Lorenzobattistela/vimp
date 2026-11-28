@@ -8,25 +8,6 @@ import Imp.Proofs.Peel
 -- if: the code with two tests
 -- (see Command.loopCode).
 
--- Facts that hold give values
--- that hold.
-theorem Facts.val_some {s : State} (F : List Boolean) (x : String) :
-    Facts.Hold F s → ∀ n, Facts.val F x = some n → s x = n := by
-  fun_induction Facts.val F x <;> intro h n hx
-  · simp at hx
-  · cases hx
-    have := h _ List.mem_cons_self
-    simp only [Boolean.eval, Arithmetic.eval] at this
-    exact of_decide_eq_true this
-  all_goals
-    have hF : Facts.Hold _ s :=
-      fun g hg => h g (List.mem_cons_of_mem _ hg)
-    solve_by_elim
-
-theorem Facts.val_agree {F : List Boolean} {s : State}
-    (h : Facts.Hold F s) : (Facts.val F).Agree s :=
-  fun x n hx => Facts.val_some F x h n hx
-
 -- T(F, b) has the value of b
 -- where F holds.
 theorem Boolean.test_eval {F : List Boolean} {s : State}

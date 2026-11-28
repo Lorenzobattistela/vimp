@@ -200,31 +200,95 @@ theorem Boolean.known_spec {F : List Boolean} {q : Boolean}
         (hF f List.mem_cons_self) hw
     · exact ih (fun g hg => hF g (List.mem_cons_of_mem _ hg)) h
 
+-- Bounds through one step hold.
+theorem Facts.ups_hold {a : Arithmetic} {y : String}
+    {s : State} (ha : a.eval s ≤ s y) :
+    ∀ {G : List Boolean}, Facts.Hold G s →
+      Facts.Hold (Facts.ups a y G) s := by
+  intro G
+  induction G with
+  | nil => intro _ f hf; simp [Facts.ups] at hf
+  | cons g G ih =>
+    intro hG
+    have hG' : Facts.Hold G s :=
+      fun f hf => hG f (List.mem_cons_of_mem _ hf)
+    unfold Facts.ups
+    split
+    · rename_i z l h hr
+      split
+      · rename_i hz
+        subst hz
+        intro f hf
+        rcases List.mem_cons.mp hf with hf | hf
+        · subst hf
+          have e := (Boolean.range?_spec s hr).mp
+            (hG g List.mem_cons_self)
+          have e2 := e.2 h rfl
+          refine Boolean.eval_leq_true.mpr ?_
+          simp only [Arithmetic.eval] at e2 ⊢
+          omega
+        · exact ih hG' f hf
+      · exact ih hG'
+    · exact ih hG'
+
+theorem Facts.chain_hold {G : List Boolean} {s : State}
+    (hG : Facts.Hold G s) :
+    ∀ {F : List Boolean}, Facts.Hold F s →
+      Facts.Hold (Facts.chain G F) s := by
+  intro F
+  induction F with
+  | nil => intro _ f hf; simp [Facts.chain] at hf
+  | cons g F ih =>
+    intro hF
+    have hF' : Facts.Hold F s :=
+      fun f hf => hF f (List.mem_cons_of_mem _ hf)
+    cases g with
+    | leq a b =>
+      cases b with
+      | var y =>
+        simp only [Facts.chain]
+        have e := Boolean.eval_leq_true.mp (hF _ List.mem_cons_self)
+        exact Facts.hold_append (Facts.ups_hold e hG) (ih hF')
+      | _ => simp only [Facts.chain]; exact ih hF'
+    | _ => simp only [Facts.chain]; exact ih hF'
+
 -- Deciding with facts keeps
 -- the value.
 theorem Boolean.eval_dec {F : List Boolean} {s : State}
     (hF : Facts.Hold F s) (b : Boolean) :
     (b.dec F).eval s = b.eval s := by
-  induction b with
+  induction b generalizing F with
   | tru => rfl
   | fal => rfl
   | not b ih =>
-    simp only [Boolean.dec, Boolean.eval_mkNot, ih]
+    simp only [Boolean.dec, Boolean.eval_mkNot, ih hF]
     simp [Boolean.eval]
   | and a b iha ihb =>
-    simp only [Boolean.dec, Boolean.eval_mkAnd, iha, ihb]
-    simp [Boolean.eval]
+    simp only [Boolean.dec, Boolean.eval_mkAnd, iha hF]
+    cases ha : a.eval s
+    · simp [Boolean.eval, ha]
+    · rw [ihb (Facts.hold_append hF
+        (Boolean.learn_hold a true ha))]
+      simp [Boolean.eval, ha]
   | eq a b =>
     simp only [Boolean.dec]
     split
-    · rename_i h; rw [Boolean.known_spec hF h]; rfl
-    · rename_i h; rw [Boolean.known_spec hF h]; rfl
+    · rename_i h
+      rw [Boolean.known_spec (Facts.hold_append hF
+        (Facts.chain_hold hF hF)) h]; rfl
+    · rename_i h
+      rw [Boolean.known_spec (Facts.hold_append hF
+        (Facts.chain_hold hF hF)) h]; rfl
     · rfl
   | leq a b =>
     simp only [Boolean.dec]
     split
-    · rename_i h; rw [Boolean.known_spec hF h]; rfl
-    · rename_i h; rw [Boolean.known_spec hF h]; rfl
+    · rename_i h
+      rw [Boolean.known_spec (Facts.hold_append hF
+        (Facts.chain_hold hF hF)) h]; rfl
+    · rename_i h
+      rw [Boolean.known_spec (Facts.hold_append hF
+        (Facts.chain_hold hF hF)) h]; rfl
     · rfl
 
 -- Values of unread variables
@@ -279,6 +343,91 @@ theorem Facts.hold_kill {F : List Boolean} {s : State}
   simp only [Facts.kill, List.mem_filter] at hf
   exact h f hf.1
 
+theorem Command.ups_assign {x : String} {a : Arithmetic}
+    (h : (Command.assign x a).ups x = true) :
+    ∃ b, a = .add (.var x) b := by
+  cases a with
+  | add a1 a2 =>
+    cases a1 <;> simp_all [Command.ups]
+  | _ => simp [Command.ups] at h
+
+-- Facts that hold give values
+-- that hold.
+theorem Facts.val_some {s : State} (F : List Boolean) (x : String) :
+    Facts.Hold F s → ∀ n, Facts.val F x = some n → s x = n := by
+  fun_induction Facts.val F x <;> intro h n hx
+  · simp at hx
+  · cases hx
+    have := h _ List.mem_cons_self
+    simp only [Boolean.eval, Arithmetic.eval] at this
+    exact of_decide_eq_true this
+  all_goals
+    have hF : Facts.Hold _ s :=
+      fun g hg => h g (List.mem_cons_of_mem _ hg)
+    solve_by_elim
+
+theorem Facts.val_agree {F : List Boolean} {s : State}
+    (h : Facts.Hold F s) : (Facts.val F).Agree s :=
+  fun x n hx => Facts.val_some F x h n hx
+
+-- A run of c only raises x,
+-- when c only raises x.
+theorem Command.ups_le {c : Command} {s s' : State}
+    (h : Exec c s s') (x : String) (hx : c.ups x = true) :
+    s x ≤ s' x := by
+  induction h with
+  | skip => exact Nat.le_refl _
+  | assign s y a =>
+    by_cases hy : x = y
+    · subst hy
+      obtain ⟨b, rfl⟩ := Command.ups_assign hx
+      simp [State.set, Arithmetic.eval]
+    · simp [State.set, hy]
+  | seq _ _ _ _ _ _ _ ih1 ih2 =>
+    simp only [Command.ups, Bool.and_eq_true] at hx
+    exact Nat.le_trans (ih1 hx.1) (ih2 hx.2)
+  | ifTrue _ _ _ _ _ _ _ ih =>
+    simp only [Command.ups, Bool.and_eq_true] at hx
+    exact ih hx.1
+  | ifFalse _ _ _ _ _ _ _ ih =>
+    simp only [Command.ups, Bool.and_eq_true] at hx
+    exact ih hx.2
+  | whileFalse => exact Nat.le_refl _
+  | whileTrue _ _ _ _ _ _ _ _ ih1 ih2 =>
+    exact Nat.le_trans (ih1 (by simpa [Command.ups] using hx))
+      (ih2 hx)
+
+-- A fact c keeps survives a
+-- run of c.
+theorem Facts.keeps_exec {c : Command} {f : Boolean}
+    {s s' : State} (hk : Facts.keeps c f = true)
+    (hf : f.eval s = true) (h : Exec c s s') :
+    f.eval s' = true := by
+  revert hk
+  unfold Facts.keeps
+  split
+  · rename_i n x
+    intro hk
+    have := Command.ups_le h x hk
+    have e1 := Boolean.eval_leq_true.mp hf
+    refine Boolean.eval_leq_true.mpr ?_
+    simp only [Arithmetic.eval] at e1 ⊢
+    omega
+  · rename_i x n
+    intro hk
+    have := Command.ups_le h x hk
+    have e1 := Boolean.eval_not_true.mp hf
+    refine Boolean.eval_not_true.mpr ?_
+    rw [Boolean.eval_leq_true] at e1 ⊢
+    simp only [Arithmetic.eval] at e1 ⊢
+    omega
+  · intro hk
+    simp only [List.all_eq_true, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at hk
+    rw [Boolean.eval_frame f
+      (fun y hy => Command.exec_frame h y (hk y hy))]
+    exact hf
+
 -- What kill F c keeps survives
 -- a run of c.
 theorem Facts.hold_kill_exec {F : List Boolean} {c : Command}
@@ -286,11 +435,16 @@ theorem Facts.hold_kill_exec {F : List Boolean} {c : Command}
     (h : Exec c s s') : Facts.Hold (Facts.kill F c) s' := by
   intro f hf
   have hf' := hf
-  simp only [Facts.kill, List.mem_filter, List.all_eq_true,
-    Bool.not_eq_eq_eq_not, Bool.not_true] at hf'
-  rw [Boolean.eval_frame f
-    (fun y hy => Command.exec_frame h y (hf'.2 y hy))]
-  exact hs f hf
+  simp only [Facts.kill, List.mem_filter] at hf'
+  exact Facts.keeps_exec hf'.2 (hs f hf) h
+
+-- A loop keeps what its body
+-- keeps.
+theorem Facts.keeps_whil {b : Boolean} {c : Command}
+    (f : Boolean) :
+    Facts.keeps (.whil b c) f = Facts.keeps c f := by
+  unfold Facts.keeps
+  split <;> simp [Command.ups, Command.writes]
 
 -- A loop ends with its
 -- condition false.
@@ -320,12 +474,9 @@ theorem Command.hold_post (c : Command) :
       (Boolean.learn_hold b false (Command.exec_while_false h))
     intro f hf
     have hf' := hf
-    simp only [Facts.kill, List.mem_filter, List.all_eq_true,
-      Bool.not_eq_eq_eq_not, Bool.not_true] at hf'
-    rw [Boolean.eval_frame f (fun y hy =>
-      Command.exec_frame h y (by
-        simpa [Command.writes] using hf'.2 y hy))]
-    exact hF f hf'.1
+    simp only [Facts.kill, List.mem_filter] at hf'
+    exact Facts.keeps_exec
+      ((Facts.keeps_whil f).trans hf'.2) (hF f hf'.1) h
   | skip =>
     intro F s s' hF h
     exact Facts.hold_kill_exec (Facts.hold_kill _ hF) h

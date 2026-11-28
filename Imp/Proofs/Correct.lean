@@ -677,7 +677,9 @@ theorem Command.exec_polish : ∀ (n : Nat) {c : Command}
 -- into ifs (sink), simplify,
 -- split, simplify, tifs,
 -- simplify, 3 rounds of
--- polish, then G([], ·), then
+-- polish, kprop1, simplify,
+-- tifs, simplify, then
+-- G([], ·), then
 -- thread jumps 8 times. A run
 -- of c is a run of the
 -- polished program, G([], ·)
@@ -698,9 +700,10 @@ theorem Command.compile_correct
   refine Thread.steps_iter 8 ?_ rfl
   exact ((Command.gen_both
     (Command.polish 3
-      c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.tifs.opt.cprop.opt.close.tifs.opt.unroll.opt.tifs.opt.kprop.opt.split.opt.ra.sink.opt.split.opt.tifs.opt))
+      c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.tifs.opt.cprop.opt.close.tifs.opt.unroll.opt.tifs.opt.kprop.opt.split.opt.ra.sink.opt.split.opt.tifs.opt).kprop1.opt.tifs.opt)
     []).1 (by intro f hf; simp at hf)
-    (Command.exec_polish 3 <| Command.exec_opt (Command.exec_tifs
+    (Command.exec_opt <| Command.exec_tifs <| Command.exec_opt <|
+      Command.exec_kprop1 <| Command.exec_polish 3 <| Command.exec_opt (Command.exec_tifs
       (Command.exec_opt (Command.exec_split _
       (Command.exec_opt (Command.exec_sink (Command.exec_ra _
       (Command.exec_opt (Command.exec_split _ (Command.exec_opt (Command.exec_kprop

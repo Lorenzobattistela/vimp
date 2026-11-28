@@ -224,14 +224,6 @@ def Command.loopCode (b b0 : Boolean)
         Bf ++ P ++ E ++ X ++ Bt1
         ++ [jmp (Y.length + n + 1)] ++ Y ++ Bt2
 
--- Values the facts F give: x
--- with x = n in F.
-def Facts.val : List Boolean → Env
-    | [], _ => none
-    | Boolean.eq (Arithmetic.var y) (Arithmetic.num n) :: F, x =>
-        if y = x then some n else Facts.val F x
-    | _ :: F, x => Facts.val F x
-
 -- A test under facts F: T(F, b).
 -- Known values put in, folded,
 -- then comparisons F decides
@@ -428,7 +420,13 @@ end
 -- threading show new tests
 -- that settle), simplify,
 -- thread ifs, simplify, then
--- 3 rounds of polish, and
+-- 3 rounds of polish, then
+-- propagate constants into
+-- loops that run at most once
+-- (Command.kprop1), simplify,
+-- thread ifs and simplify once
+-- more (the last polish leaves
+-- ifs to thread), and
 -- G([], ·), no facts at the
 -- start. Last, jumps that land
 -- on a jmp go straight to its
@@ -449,4 +447,4 @@ def Command.polish : Nat → Command → Command
 def Command.compile (c : Command) : List MachineInstruction :=
     Thread.iter 8
         ((Command.polish 3
-          c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.tifs.opt.cprop.opt.close.tifs.opt.unroll.opt.tifs.opt.kprop.opt.split.opt.ra.sink.opt.split.opt.tifs.opt).gen [])
+          c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.tifs.opt.cprop.opt.close.tifs.opt.unroll.opt.tifs.opt.kprop.opt.split.opt.ra.sink.opt.split.opt.tifs.opt).kprop1.opt.tifs.opt.gen [])

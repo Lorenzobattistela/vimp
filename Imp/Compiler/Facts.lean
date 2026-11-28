@@ -13,12 +13,17 @@ import Imp.Compiler.Peel
 -- the code after a loop learns
 -- its negation. Facts are
 -- dropped once a variable they
--- read is written.
+-- read is written, except a
+-- lower bound n ≤ x where x
+-- is only raised (x := x + a).
 --
 -- Known facts decide other
 -- comparisons: ¬(i ≤ lo) gives
 -- lo ≤ i, ¬(i ≤ 5) gives
--- i ≠ 0, ...
+-- i ≠ 0, ... Also one step on:
+-- k ≤ n and n ≤ 31 give
+-- k ≤ 31. In a ∧ b, b is
+-- decided knowing a too.
 --
 -- if b then c₁ else c₂ ; r
 -- becomes
@@ -141,23 +146,71 @@ def Boolean.known (F : List Boolean) (q : Boolean) : Option Bool :=
         | some v => some v
         | none => known F q
 
+-- Upper bounds from G: a ≤ h
+-- for each y ≤ h in G.
+def Facts.ups (a : Arithmetic) (y : String) :
+        List Boolean → List Boolean
+    | [] => []
+    | g :: G =>
+        match g.range? with
+        | some (var z, _, some h) =>
+            if z = y then leq a (num h) :: Facts.ups a y G
+            else Facts.ups a y G
+        | _ => Facts.ups a y G
+
+-- Facts one step on: a ≤ y in
+-- F and y ≤ h in G give a ≤ h.
+def Facts.chain (G : List Boolean) : List Boolean → List Boolean
+    | [] => []
+    | leq a (var y) :: F => Facts.ups a y G ++ Facts.chain G F
+    | _ :: F => Facts.chain G F
+
 -- b with comparisons that F
 -- decides replaced by tru/fal.
+-- Facts one step on help, and
+-- in a ∧ b, a holds for b.
 def Boolean.dec (F : List Boolean) : Boolean → Boolean
     | tru => tru
     | fal => fal
     | not b => mkNot (b.dec F)
-    | and a b => mkAnd (a.dec F) (b.dec F)
+    | and a b => mkAnd (a.dec F) (b.dec (F ++ a.learn true))
     | b =>
-        match known F b with
+        match known (F ++ Facts.chain F F) b with
         | some true => tru
         | some false => fal
         | none => b
 
--- F without facts reading what
--- c writes.
+-- Does c only ever raise x?
+-- Its writes to x are all
+-- x := x + a.
+def Command.ups (x : String) : Command → Bool
+    | skip => true
+    | assign y (add (var z) _) => !(x == y) || x == z
+    | assign y _ => !(x == y)
+    | seq c1 c2 => c1.ups x && c2.ups x
+    | ifte _ c1 c2 => c1.ups x && c2.ups x
+    | whil _ c => c.ups x
+
+-- Does f survive c? Yes if c
+-- writes nothing f reads, or f
+-- is a lower bound n ≤ x and c
+-- only raises x.
+def Facts.keeps (c : Command) : Boolean → Bool
+    | leq (num _) (var x) => c.ups x
+    | .not (leq (var x) (num _)) => c.ups x
+    | f => f.vars.all fun y => !c.writes y
+
+-- F without facts c may break.
 def Facts.kill (F : List Boolean) (c : Command) : List Boolean :=
-    F.filter fun f => f.vars.all fun y => !c.writes y
+    F.filter (Facts.keeps c)
+
+-- Values the facts F give: x
+-- with x = n in F.
+def Facts.val : List Boolean → Env
+    | [], _ => none
+    | Boolean.eq (Arithmetic.var y) (Arithmetic.num n) :: F, x =>
+        if y = x then some n else Facts.val F x
+    | _ :: F, x => Facts.val F x
 
 -- Facts that hold after c. After
 -- x := a, with a not reading x,
