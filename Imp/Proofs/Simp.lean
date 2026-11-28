@@ -1,0 +1,194 @@
+import Imp.Source.Semantics
+import Imp.Compiler.Simp
+import Imp.Proofs.Fold
+
+-- The simplifier keeps meaning:
+-- conditions evaluate the same,
+-- and every run of c is a run
+-- of c.opt.
+
+-- Writing x doesn't change an
+-- expression that never reads x.
+theorem Arithmetic.eval_set_of_reads
+    (a : Arithmetic) (x : String) (v : Nat) (s : State)
+    (h : a.reads x = false) :
+    Arithmetic.eval (State.set s x v) a = Arithmetic.eval s a := by
+  induction a with
+  | num n => rfl
+  | var y =>
+    simp only [Arithmetic.reads, beq_eq_false_iff_ne] at h
+    simp [Arithmetic.eval, State.set, Ne.symm h]
+  | add a b iha ihb =>
+    simp only [Arithmetic.reads, Bool.or_eq_false_iff] at h
+    simp [Arithmetic.eval, iha h.1, ihb h.2]
+  | sub a b iha ihb =>
+    simp only [Arithmetic.reads, Bool.or_eq_false_iff] at h
+    simp [Arithmetic.eval, iha h.1, ihb h.2]
+  | mul a b iha ihb =>
+    simp only [Arithmetic.reads, Bool.or_eq_false_iff] at h
+    simp [Arithmetic.eval, iha h.1, ihb h.2]
+
+-- Two writes to x: the last
+-- one wins.
+theorem State.set_set (s : State) (x : String) (v w : Nat) :
+    State.set (State.set s x v) x w = State.set s x w := by
+  funext y
+  simp only [State.set]
+  split <;> rfl
+
+-- Writing x's own value back.
+theorem State.set_self (s : State) (x : String) :
+    State.set s x (s x) = s := by
+  funext y
+  simp only [State.set]
+  split <;> simp_all
+
+theorem Boolean.eval_mkNot (s : State) (b : Boolean) :
+    Boolean.eval s b.mkNot = !Boolean.eval s b := by
+  cases b <;> simp [Boolean.mkNot, Boolean.eval] <;> split <;> simp_all
+
+theorem Boolean.eval_mkAnd (s : State) (a b : Boolean) :
+    Boolean.eval s (Boolean.mkAnd a b) =
+      (Boolean.eval s a && Boolean.eval s b) := by
+  unfold Boolean.mkAnd
+  split <;> simp [Boolean.eval]
+
+theorem Boolean.eval_mkEq (s : State) (a b : Arithmetic) :
+    Boolean.eval s (Boolean.mkEq a b) = Boolean.eval s (.eq a b) := by
+  unfold Boolean.mkEq
+  split
+  · split <;> simp_all [Boolean.eval, Arithmetic.eval]
+  · split <;> simp_all [Boolean.eval]
+
+theorem Boolean.eval_mkLeq (s : State) (a b : Arithmetic) :
+    Boolean.eval s (Boolean.mkLeq a b) = Boolean.eval s (.leq a b) := by
+  unfold Boolean.mkLeq
+  split
+  · split <;> rename_i h <;>
+      simp [Boolean.eval, Arithmetic.eval, h]
+  · simp [Boolean.eval, Arithmetic.eval]
+  · split <;> simp_all [Boolean.eval]
+
+-- Simplified conditions
+-- evaluate the same.
+theorem Boolean.eval_simp (s : State) (b : Boolean) :
+    Boolean.eval s b.simp = Boolean.eval s b := by
+  induction b with
+  | tru => rfl
+  | fal => rfl
+  | eq a b =>
+    simp only [Boolean.simp, Boolean.eval_mkEq]
+    simp [Boolean.eval, Arithmetic.fold_eval]
+  | leq a b =>
+    simp only [Boolean.simp, Boolean.eval_mkLeq]
+    simp [Boolean.eval, Arithmetic.fold_eval]
+  | not b ih =>
+    simp only [Boolean.simp, Boolean.eval_mkNot, ih]
+    simp [Boolean.eval]
+  | and a b iha ihb =>
+    simp only [Boolean.simp, Boolean.eval_mkAnd, iha, ihb]
+    simp [Boolean.eval]
+
+theorem Command.exec_mkAssign {s : State} (x : String) (a : Arithmetic) :
+    Exec (Command.mkAssign x a) s
+      (State.set s x (Arithmetic.eval s a)) := by
+  unfold Command.mkAssign
+  split
+  · subst a
+    simp only [Arithmetic.eval, State.set_self]
+    exact Exec.skip s
+  · exact Exec.assign s x a
+
+theorem Command.exec_mkSeq {c1 c2 : Command} {s s1 s2 : State}
+    (h1 : Exec c1 s s1) (h2 : Exec c2 s1 s2) :
+    Exec (Command.mkSeq c1 c2) s s2 := by
+  unfold Command.mkSeq
+  split
+  · cases h1; exact h2
+  · cases h2; exact h1
+  · split
+    · rename_i x a y b hxy
+      obtain ⟨rfl, hr⟩ := hxy
+      cases h1; cases h2
+      rw [Arithmetic.eval_set_of_reads b x _ s hr,
+        State.set_set]
+      exact Exec.assign s x b
+    · exact Exec.seq _ _ _ _ _ h1 h2
+  · split
+    · rename_i x a y b r hxy
+      obtain ⟨rfl, hr⟩ := hxy
+      cases h1
+      cases h2 with
+      | seq _ s3 _ _ _ hb hr2 =>
+        cases hb
+        rw [Arithmetic.eval_set_of_reads b x _ s hr,
+          State.set_set] at hr2
+        exact Exec.seq _ _ _ _ _ (Exec.assign s x b) hr2
+    · exact Exec.seq _ _ _ _ _ h1 h2
+  · exact Exec.seq _ _ _ _ _ h1 h2
+
+theorem Command.exec_mkIf_true {b : Boolean} {c1 c2 : Command}
+    {s s' : State}
+    (hb : Boolean.eval s b = true) (h : Exec c1 s s') :
+    Exec (Command.mkIf b c1 c2) s s' := by
+  unfold Command.mkIf
+  split
+  · exact h
+  · simp [Boolean.eval] at hb
+  · exact Exec.ifTrue _ _ _ _ _ hb h
+
+theorem Command.exec_mkIf_false {b : Boolean} {c1 c2 : Command}
+    {s s' : State}
+    (hb : Boolean.eval s b = false) (h : Exec c2 s s') :
+    Exec (Command.mkIf b c1 c2) s s' := by
+  unfold Command.mkIf
+  split
+  · simp [Boolean.eval] at hb
+  · exact h
+  · exact Exec.ifFalse _ _ _ _ _ hb h
+
+theorem Command.exec_mkWhile_false {b : Boolean} {c : Command}
+    {s : State}
+    (hb : Boolean.eval s b = false) :
+    Exec (Command.mkWhile b c) s s := by
+  unfold Command.mkWhile
+  split
+  · exact Exec.skip s
+  · exact Exec.whileFalse _ _ _ hb
+
+theorem Command.exec_mkWhile_true {b : Boolean} {c : Command}
+    {s s1 s2 : State}
+    (hb : Boolean.eval s b = true) (h1 : Exec c s s1)
+    (h2 : Exec (Command.mkWhile b c) s1 s2) :
+    Exec (Command.mkWhile b c) s s2 := by
+  unfold Command.mkWhile at *
+  split
+  · simp [Boolean.eval] at hb
+  · split at h2
+    · simp_all
+    · exact Exec.whileTrue _ _ _ _ _ hb h1 h2
+
+-- Every run of c is a run of
+-- c.opt.
+theorem Command.exec_opt {c : Command} {s s' : State}
+    (h : Exec c s s') : Exec c.opt s s' := by
+  induction h with
+  | skip s => exact Exec.skip s
+  | assign s x a =>
+    have h := Command.exec_mkAssign (s := s) x a.fold
+    rw [Arithmetic.fold_eval] at h
+    exact h
+  | seq s s1 s2 c1 c2 _ _ ih1 ih2 =>
+    exact Command.exec_mkSeq ih1 ih2
+  | ifTrue s s' b c1 c2 hb _ ih =>
+    exact Command.exec_mkIf_true
+      (by rw [Boolean.eval_simp]; exact hb) ih
+  | ifFalse s s' b c1 c2 hb _ ih =>
+    exact Command.exec_mkIf_false
+      (by rw [Boolean.eval_simp]; exact hb) ih
+  | whileFalse s b c hb =>
+    exact Command.exec_mkWhile_false
+      (by rw [Boolean.eval_simp]; exact hb)
+  | whileTrue s s1 s2 b c hb _ _ ih1 ih2 =>
+    exact Command.exec_mkWhile_true
+      (by rw [Boolean.eval_simp]; exact hb) ih1 ih2

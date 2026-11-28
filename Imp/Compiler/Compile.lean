@@ -1,5 +1,6 @@
 import Imp.Source.Syntax
 import Imp.Machine.Syntax
+import Imp.Compiler.Simp
 
 -- The compiler: IMP to machine
 -- code.
@@ -13,7 +14,7 @@ open MachineInstruction
 --   (eval a σ) :: st
 -- and pc just past the code.
 -- Store is never changed.
-def Arithmetic.compile : Arithmetic → List MachineInstruction
+def Arithmetic.emit : Arithmetic → List MachineInstruction
   -- num n:
   --   C(n) = [ldn n]
   | num n => [ldn n]
@@ -25,18 +26,24 @@ def Arithmetic.compile : Arithmetic → List MachineInstruction
   -- add a b:
   --   C(a + b) =
   --     C(a) ++ C(b) ++ [add]
-  | add a b => a.compile ++ b.compile ++ [MachineInstruction.add]
+  | add a b => a.emit ++ b.emit ++ [MachineInstruction.add]
 
 
   -- sub a b:
   --   C(a - b) =
   --     C(a) ++ C(b) ++ [sub]
-  | sub a b => a.compile ++ b.compile ++ [MachineInstruction.sub]
+  | sub a b => a.emit ++ b.emit ++ [MachineInstruction.sub]
 
   -- mul a b:
   --   C(a * b) =
   --     C(a) ++ C(b) ++ [mul]
-  | mul a b => a.compile ++ b.compile ++ [MachineInstruction.mul]
+  | mul a b => a.emit ++ b.emit ++ [MachineInstruction.mul]
+
+-- C(a) = emit (fold a): fold
+-- constants and identities
+-- first, then emit the code.
+def Arithmetic.compile (a : Arithmetic) : List MachineInstruction :=
+    a.fold.emit
 
 -- Compiling booleans: B(b, f, k)
 -- Let E = the position just past
@@ -157,7 +164,7 @@ def Boolean.const : Boolean → Option Bool
 -- Lengths are Nat, offsets are
 -- Int: the backwards jump in
 -- while needs a negative one.
-def Command.compile : Command → List MachineInstruction
+def Command.emit : Command → List MachineInstruction
     -- skip:
     --   C(skip) = []
     | skip => []
@@ -172,7 +179,7 @@ def Command.compile : Command → List MachineInstruction
     --   C(c₁ ; c₂) =
     --     C(c₁) ++ C(c₂)
     | seq c1 c2 =>
-        c1.compile ++ c2.compile
+        c1.emit ++ c2.emit
 
     -- ifte b c₁ c₂, K(b) = v:
     --   C(c₁) if v, else C(c₂).
@@ -197,8 +204,8 @@ def Command.compile : Command → List MachineInstruction
     -- b true: run C₁, then jmp
     -- over C₂ to the end.
     | ifte b c1 c2 =>
-        let C1 := c1.compile
-        let C2 := c2.compile
+        let C1 := c1.emit
+        let C2 := c2.emit
         match b.const with
         | some true => C1
         | some false => C2
@@ -237,8 +244,14 @@ def Command.compile : Command → List MachineInstruction
         match b.const with
         | some false => []
         | _ =>
-            let Cb := c.compile
+            let Cb := c.emit
             let n := (Boolean.compile b true 0).length
             let Bt := Boolean.compile b true (-(Cb.length + n))
             let Bf := Boolean.compile b false (Cb.length + n)
             Bf ++ Cb ++ Bt
+
+-- The compiler: simplify the
+-- source (Command.opt), then
+-- emit code for the result.
+def Command.compile (c : Command) : List MachineInstruction :=
+    c.opt.emit
