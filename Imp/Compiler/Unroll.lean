@@ -160,17 +160,24 @@ def Command.guard (b : Boolean) (c : Command) : Command :=
     | _ => ifte b c skip
 
 -- Unroll up to n times. With g,
--- the two biggest steps (while
--- b₁₆ ; if b₈) go under if b₈:
--- with fewer than 8 runs left,
--- one test instead of two.
+-- each step goes under its own
+-- test, smallest first:
+--   if b₂ then (if b₄ then
+--     (... ; if b₄ then c₄) ;
+--     if b₂ then c₂) ;
+--   if b then c
+-- A search that doubles: with
+-- k runs left, about 2 log k
+-- tests, not one per step. A
+-- short loop stops after the
+-- first test or two.
 def Command.unrollLoop (g : Bool) : Nat → Boolean → Command → Command
     | 0, b, c => whil b c
     | n + 1, b, c =>
         match unroll1 b c with
         | some (b2, c2) =>
             let r := unrollLoop g n b2 c2
-            let r := if g ∧ n = 1 then guard b2 r else r
+            let r := if g then guard b2 r else r
             seq r (ifte b c skip)
         | none => whil b c
 
