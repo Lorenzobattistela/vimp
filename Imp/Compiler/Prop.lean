@@ -1,126 +1,88 @@
 import Imp.Source.Syntax
 import Imp.Compiler.Peel
 
--- Constant propagation into
--- tests.
--- An env ρ maps some variables
--- to the value they are known
--- to have at a point of the
--- program. Tests of if and the
--- entry test of while are
--- rewritten with ρ and folded,
--- so a known variable costs
--- nothing in them.
+-- Constant propagation with
+-- light peeling, a source pass.
+-- Like Command.peel, but only a
+-- loop with at most one level
+-- of loops inside is peeled
+-- (when its test gets simpler
+-- with what is known), and the
+-- peeled copy is not compared
+-- with the loop. So it stays
+-- cheap on big unrolled code.
+-- A loop whose test is false
+-- on entry is dropped.
+--
+-- Known values are a list of
+-- (x, n) pairs, each one true
+-- in the store. A list stays
+-- fast to read after many
+-- merges (an Env would not).
 
--- ρ x = some n: x holds n.
--- (Env is from Peel.lean.)
+abbrev Known : Type := List (String × Nat)
 
--- Nothing known.
-def Env.empty : Env := fun _ => none
+-- Read: the first pair for y.
+def Known.get (L : Known) : Env :=
+    fun y => L.lookup y
 
--- ρ[x ↦ n]
-def Env.put (e : Env) (x : String) (n : Nat) : Env :=
-    fun y => if y = x then some n else e y
+-- L with x set to v (or
+-- unknown, if v is none).
+def Known.set (L : Known) (x : String) : Option Nat → Known
+    | some n => (x, n) :: L.filter (fun p => p.1 != x)
+    | none => L.filter (fun p => p.1 != x)
 
--- ρ without x.
-def Env.unset (e : Env) (x : String) : Env :=
-    fun y => if y = x then none else e y
+-- Pairs in both lists.
+def Known.merge (L1 L2 : Known) : Known :=
+    L1.filter (fun p => decide (p ∈ L2))
 
--- What both ρ₁ and ρ₂ know.
-def Env.meet (e1 e2 : Env) : Env :=
-    fun y =>
-        match e1 y with
-        | some n => if e2 y = some n then some n else none
-        | none => none
+-- L without what c writes.
+def Known.kill (L : Known) (c : Command) : Known :=
+    L.filter (fun p => !c.writes p.1)
 
--- A(c, x): c may write x.
-def Command.assigns : Command → String → Bool
-    | .skip, _ => false
-    | .assign y _, x => y == x
-    | .seq c1 c2, x => c1.assigns x || c2.assigns x
-    | .ifte _ c1 c2, x => c1.assigns x || c2.assigns x
-    | .whil _ c, x => c.assigns x
+-- No loop inside?
+def Command.flat : Command → Bool
+    | seq c1 c2 => c1.flat && c2.flat
+    | ifte _ c1 c2 => c1.flat && c2.flat
+    | whil _ _ => false
+    | _ => true
 
--- ρ without what c may write.
-def Env.drop (e : Env) (c : Command) : Env :=
-    fun y => if c.assigns y then none else e y
+-- At most one level of loops
+-- inside?
+def Command.flat1 : Command → Bool
+    | seq c1 c2 => c1.flat1 && c2.flat1
+    | ifte _ c1 c2 => c1.flat1 && c2.flat1
+    | whil _ c => c.flat
+    | _ => true
 
--- Folding with ρ: Pa(ρ, a).
--- Known variables become
--- numbers; an operator on two
--- numbers becomes a number.
-def Arithmetic.pe (e : Env) : Arithmetic → Arithmetic
-    | .num n => .num n
-    | .var x =>
-        match e x with
-        | some n => .num n
-        | none => .var x
-    | .add a b =>
-        match a.pe e, b.pe e with
-        | .num x, .num y => .num (x + y)
-        | a', b' => .add a' b'
-    | .sub a b =>
-        match a.pe e, b.pe e with
-        | .num x, .num y => .num (x - y)
-        | a', b' => .sub a' b'
-    | .mul a b =>
-        match a.pe e, b.pe e with
-        | .num x, .num y => .num (x * y)
-        | a', b' => .mul a' b'
+def Command.prop : Known → Command → Command × Known
+    | L, skip => (skip, L)
+    | L, assign x a =>
+        let a' := (a.subst L.get).fold
+        (assign x a', L.set x a'.val?)
+    | L, seq c1 c2 =>
+        let r1 := prop L c1
+        let r2 := prop r1.2 c2
+        (seq r1.1 r2.1, r2.2)
+    | L, ifte b c1 c2 =>
+        match (b.subst L.get).simp with
+        | .tru => prop L c1
+        | .fal => prop L c2
+        | b' =>
+            let r1 := prop L c1
+            let r2 := prop L c2
+            (ifte b' r1.1 r2.1, r1.2.merge r2.2)
+    | L, whil b c =>
+        match (b.subst L.get).simp with
+        | .fal => (skip, L)
+        | bE =>
+            let K := L.kill c
+            let bK := (b.subst K.get).simp
+            let loop := whil bK (prop K c).1
+            if c.flat1 ∧ bE ≠ bK
+            then (ifte bE (seq (prop L c).1 loop) skip, K)
+            else (loop, K)
 
--- Folding a test: Pb(ρ, b).
--- Comparisons of two numbers
--- become true or false; not
--- and and of true / false are
--- simplified.
-def Boolean.pe (e : Env) : Boolean → Boolean
-    | .tru => .tru
-    | .fal => .fal
-    | .eq a b =>
-        match a.pe e, b.pe e with
-        | .num x, .num y =>
-            if x = y then .tru else .fal
-        | a', b' => .eq a' b'
-    | .leq a b =>
-        match a.pe e, b.pe e with
-        | .num x, .num y =>
-            if x ≤ y then .tru else .fal
-        | a', b' => .leq a' b'
-    | .not a =>
-        match a.pe e with
-        | .tru => .fal
-        | .fal => .tru
-        | a' => .not a'
-    | .and a b =>
-        match a.pe e, b.pe e with
-        | .fal, _ => .fal
-        | _, .fal => .fal
-        | .tru, b' => b'
-        | a', .tru => a'
-        | a', b' => .and a' b'
-
--- ρ after c: Post(ρ, c).
---   x := a: x ↦ n if Pa(ρ, a)
---   is the number n, else x
---   unknown.
---   if: what both branches
---   know (x not written: as
---   before, so a lookup does
---   not go down both sides).
---   while: ρ without what the
---   body may write.
-def Command.after (e : Env) : Command → Env
-    | .skip => e
-    | .assign x a =>
-        match a.pe e with
-        | .num n => e.put x n
-        | _ => e.unset x
-    | .seq c1 c2 => c2.after (c1.after e)
-    | .ifte b c1 c2 =>
-        let e1 := c1.after e
-        let e2 := c2.after e
-        fun y =>
-            if (Command.ifte b c1 c2).assigns y
-            then Env.meet e1 e2 y
-            else e y
-    | .whil b c => e.drop (.whil b c)
+-- Start knowing nothing.
+def Command.kprop (c : Command) : Command :=
+    (c.prop []).1

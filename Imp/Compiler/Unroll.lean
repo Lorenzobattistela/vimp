@@ -2,6 +2,7 @@ import Imp.Source.Syntax
 import Imp.Compiler.Split
 import Imp.Compiler.Close
 import Imp.Compiler.Lin
+import Imp.Compiler.Sched
 
 -- Loop unrolling, a source
 -- pass.
@@ -99,7 +100,7 @@ def Subst.order (M : Subst) : Nat → List String → Option Asgs
 -- Two runs of the body L as
 -- one list, if it can be put
 -- in order.
-def Asgs.twice (L : Asgs) : Option Asgs :=
+def Asgs.twice1 (L : Asgs) : Option Asgs :=
     let M := Asgs.vals (L ++ L)
     let T := (L.map Prod.fst).eraseDups
     match Subst.order M T.length T with
@@ -108,6 +109,28 @@ def Asgs.twice (L : Asgs) : Option Asgs :=
             (L.map Prod.fst).all (· ∈ L2.map Prod.fst) = true
         then some L2 else none
     | none => none
+
+-- L2 ends with the same values
+-- as L1, term by term.
+def Asgs.check (L1 L2 : Asgs) : Bool :=
+    (L1.map Prod.fst ++ L2.map Prod.fst).all fun y =>
+        (Asgs.vals L2 y).same (Asgs.vals L1 y)
+
+-- L rescheduled (Sched.plan),
+-- if the check passes.
+def Asgs.sched (L : Asgs) : Option Asgs :=
+    let T := (L.map Prod.fst).eraseDups
+    match Sched.plan (Asgs.vals L) T.length [] T with
+    | some L2 =>
+        if Asgs.check L L2 = true then some L2 else none
+    | none => none
+
+-- In order if possible, else
+-- rescheduled.
+def Asgs.twice (L : Asgs) : Option Asgs :=
+    match Asgs.twice1 L with
+    | some L2 => some L2
+    | none => Asgs.sched (L ++ L)
 
 -- c twice; L is c's list.
 def Command.twice (c : Command) (L : Asgs) : Command :=
@@ -152,15 +175,17 @@ def Command.unrollLoop (g : Bool) : Nat → Boolean → Command → Command
         | none => whil b c
 
 -- The pass, bottom-up; l loops
--- around. Loops inside two
--- others tend to run few times:
--- they get 8 runs per pass, not
--- 16.
+-- around. The deeper a loop,
+-- the fewer times it tends to
+-- run: 32 runs per pass at the
+-- top, 16 inside one loop, 8
+-- inside two.
 def Command.unrollAt (l : Nat) : Command → Command
     | seq c1 c2 => seq (unrollAt l c1) (unrollAt l c2)
     | ifte b c1 c2 => ifte b (unrollAt l c1) (unrollAt l c2)
     | whil b c =>
-        if l < 2 then unrollLoop true 4 b (unrollAt (l + 1) c)
+        if l < 1 then unrollLoop true 5 b (unrollAt (l + 1) c)
+        else if l < 2 then unrollLoop true 4 b (unrollAt (l + 1) c)
         else unrollLoop false 3 b (unrollAt (l + 1) c)
     | c => c
 

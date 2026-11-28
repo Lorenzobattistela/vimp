@@ -80,9 +80,13 @@ def Command.mkAssign (x : String) (a : Arithmetic) : Command :=
     if a = .var x then skip else assign x a
 
 -- Does c write x before it
--- reads x?
+-- reads x? Looks past writes
+-- of other variables that do
+-- not read x.
 def Command.over (x : String) : Command → Bool
     | assign y b => x == y && !b.reads x
+    | seq (assign y b) c2 =>
+        !b.reads x && (x == y || c2.over x)
     | seq c1 _ => c1.over x
     | _ => false
 

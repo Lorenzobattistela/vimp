@@ -3,6 +3,7 @@ import Imp.Compiler.Unroll
 import Imp.Proofs.Split
 import Imp.Proofs.Close
 import Imp.Proofs.Lin
+import Imp.Proofs.Sched
 
 -- Loop unrolling keeps meaning:
 -- every run of c is a run of
@@ -119,10 +120,10 @@ theorem Subst.order_spec (M : Subst) : ∀ (n : Nat) (T : List String)
       · simp at h
     · simp at h
 
--- twice runs L two times.
-theorem Asgs.twice_run {L L2 : Asgs} (h : Asgs.twice L = some L2)
+-- twice1 runs L two times.
+theorem Asgs.twice1_run {L L2 : Asgs} (h : Asgs.twice1 L = some L2)
     (s : State) : Asgs.run s L2 = Asgs.run s (L ++ L) := by
-  simp only [Asgs.twice] at h
+  simp only [Asgs.twice1] at h
   split at h
   · rename_i L2' ho
     split at h
@@ -147,6 +148,41 @@ theorem Asgs.twice_run {L L2 : Asgs} (h : Asgs.twice L = some L2)
         exact (Asgs.run_out y _ s hy').symm
     · simp at h
   · simp at h
+
+-- A list that passes the check
+-- runs like the first one.
+theorem Asgs.check_run {L1 L2 : Asgs} (h : Asgs.check L1 L2 = true)
+    (s : State) : Asgs.run s L2 = Asgs.run s L1 := by
+  simp only [Asgs.check, List.all_eq_true] at h
+  funext y
+  by_cases hy : y ∈ L1.map Prod.fst ++ L2.map Prod.fst
+  · rw [← Asgs.sub_eval L2 s y, ← Asgs.sub_eval L1 s y]
+    exact Arithmetic.same_eval s (h y hy)
+  · simp only [List.mem_append, not_or] at hy
+    rw [Asgs.run_out y L2 s hy.2, Asgs.run_out y L1 s hy.1]
+
+theorem Asgs.sched_run {L L2 : Asgs} (h : Asgs.sched L = some L2)
+    (s : State) : Asgs.run s L2 = Asgs.run s L := by
+  simp only [Asgs.sched] at h
+  split at h
+  · split at h
+    · rename_i hc
+      simp only [Option.some.injEq] at h
+      subst h
+      exact Asgs.check_run hc s
+    · simp at h
+  · simp at h
+
+-- twice runs L two times.
+theorem Asgs.twice_run {L L2 : Asgs} (h : Asgs.twice L = some L2)
+    (s : State) : Asgs.run s L2 = Asgs.run s (L ++ L) := by
+  simp only [Asgs.twice] at h
+  split at h
+  · rename_i L2' h1
+    simp only [Option.some.injEq] at h
+    subst h
+    exact Asgs.twice1_run h1 s
+  · exact Asgs.sched_run h s
 
 -- The unrolling, for any test
 -- b₂ and body c₂ that do the
@@ -307,11 +343,9 @@ theorem Command.exec_unrollAt (c : Command) :
   | whil b c ih =>
     intro l s s' h
     simp only [Command.unrollAt]
-    split
-    · exact Command.exec_unrollLoop _ _
-        (Command.exec_while_body (ih (l + 1)) h)
-    · exact Command.exec_unrollLoop _ _
-        (Command.exec_while_body (ih (l + 1)) h)
+    have e := Command.exec_while_body (ih (l + 1)) h
+    repeat' split
+    all_goals exact Command.exec_unrollLoop _ _ e
   | skip => intro l s s' h; exact h
   | assign => intro l s s' h; exact h
 

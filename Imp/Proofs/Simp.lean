@@ -153,6 +153,18 @@ theorem Command.exec_mkAssign {s : State} (x : String) (a : Arithmetic) :
     exact Exec.skip s
   · exact Exec.assign s x a
 
+-- Writes of two variables
+-- commute.
+theorem State.set_swap (S : State) {x z : String} (v w : Nat)
+    (h : x ≠ z) :
+    State.set (State.set S x v) z w
+      = State.set (State.set S z w) x v := by
+  funext y
+  simp only [State.set]
+  by_cases hz : y = z
+  · subst hz; simp [Ne.symm h]
+  · simp [hz]
+
 -- c writes x before reading
 -- it: x's old value is unseen.
 theorem Command.exec_over {x : String} {v : Nat} :
@@ -165,11 +177,33 @@ theorem Command.exec_over {x : String} {v : Nat} :
     cases e
     rw [Arithmetic.eval_set_of_reads b x _ s hr, State.set_set]
     exact Exec.assign s x b
-  | .seq c1 c2, s, t, h, e => by
+  | .seq (.assign y b) c2, s, t, h, e => by
+    simp only [Command.over, Bool.and_eq_true, Bool.or_eq_true,
+      beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+    obtain ⟨hr, hy⟩ := h
+    cases e with
+    | seq _ s1 _ _ _ e1 e2 =>
+      cases e1
+      rw [Arithmetic.eval_set_of_reads b x _ s hr] at e2
+      by_cases hxy : x = y
+      · subst hxy
+        rw [State.set_set] at e2
+        exact Exec.seq _ _ _ _ _ (Exec.assign _ _ _) e2
+      · have hc : c2.over x = true := by
+          rcases hy with hy | hy
+          · exact absurd hy hxy
+          · exact hy
+        rw [State.set_swap _ _ _ hxy] at e2
+        exact Exec.seq _ _ _ _ _ (Exec.assign _ _ _)
+          (Command.exec_over hc e2)
+  | .seq .skip _, _, _, h, _ => by simp [Command.over] at h
+  | .seq (.seq c1 c3) c2, s, t, h, e => by
     simp only [Command.over] at h
     cases e with
     | seq _ s1 _ _ _ e1 e2 =>
       exact Exec.seq _ _ _ _ _ (Command.exec_over h e1) e2
+  | .seq (.ifte _ _ _) _, _, _, h, _ => by simp [Command.over] at h
+  | .seq (.whil _ _) _, _, _, h, _ => by simp [Command.over] at h
   | .skip, _, _, h, _ => by simp [Command.over] at h
   | .ifte _ _ _, _, _, h, _ => by simp [Command.over] at h
   | .whil _ _, _, _, h, _ => by simp [Command.over] at h

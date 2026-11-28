@@ -1,15 +1,18 @@
 import Imp.Source.Semantics
 import Imp.Compiler.Compile
 import Imp.Proofs.Steps
-import Imp.Proofs.Loop
-import Imp.Proofs.Peel
 import Imp.Proofs.Fold
 import Imp.Proofs.Simp
+import Imp.Proofs.Peel
 import Imp.Proofs.Facts
 import Imp.Proofs.Close
 import Imp.Proofs.Split
 import Imp.Proofs.Unroll
 import Imp.Proofs.Lil
+import Imp.Proofs.Prop
+import Imp.Proofs.Band
+import Imp.Proofs.Sink
+import Imp.Proofs.Thread
 
 -- Compiler correctness.
 
@@ -397,48 +400,122 @@ theorem Boolean.const_eval
 
 -- 5. Command correctness.
 
--- The loop code, when K(b₀) is
+-- The loop code, when K(b) is
 -- not false.
 theorem Command.whil_code
-    (r : Env) (b : Boolean) (c : Command)
-    (hk : (b.pe r).const ≠ some false) :
-    (Command.whil b c).gen r =
-      Command.loopCode b (b.pe r)
-        (c.gen (r.drop (.whil b c)))
-        (c.lastIf (r.drop (.whil b c))) := by
-  cases h : (b.pe r).const with
-  | none => simp [Command.gen, h]
+    (b : Boolean) (c : Command)
+    (hk : b.const ≠ some false) :
+    (Command.whil b c).emit =
+      b.compile false (↑c.emit.length +
+        ↑(b.compile true 0).length)
+      ++ c.emit
+      ++ b.compile true
+        (-(↑c.emit.length +
+          ↑(b.compile true 0).length)) := by
+  cases h : b.const with
+  | none => simp [Command.emit, h]
   | some v =>
     cases v
     · exact absurd h hk
-    · simp [Command.gen, h]
+    · simp [Command.emit, h]
 
--- The main theorem, for any ρ.
--- If c takes s to s' (Exec)
--- and s agrees with ρ, G(ρ, c),
--- from pc 0, ends just past its
--- code with the stack as it
--- was and store s'. L(ρ, c) is
--- correct too (both at once,
--- since each needs the other).
+-- The loop, from its test:
+-- start at Bt (pc |Bf| + |Cb|)
+-- and end past the code.
+-- Induction on the while run.
+theorem Command.while_test
+    (b : Boolean) (c : Command)
+    (hk : b.const ≠ some false)
+    (hc : ∀ {s s' : State}, Exec c s s' →
+      ∀ st, Steps c.emit ⟨0, st, s⟩
+        ⟨c.emit.length, st, s'⟩)
+    {s s' : State}
+    (h : Exec (.whil b c) s s')
+    (st : List Nat) :
+    Steps (Command.whil b c).emit
+      ⟨(b.compile false (c.emit.length
+          + (b.compile true 0).length)).length
+        + c.emit.length, st, s⟩
+      ⟨(Command.whil b c).emit.length,
+        st, s'⟩ := by
+  have hL := Boolean.compile_length b true
+    (-(↑c.emit.length +
+      ↑(b.compile true 0).length)) 0
+  have hW := Command.whil_code b c hk
+  generalize hw : Command.whil b c = w at h
+  induction h generalizing st with
+  | skip => cases hw
+  | assign => cases hw
+  | seq => cases hw
+  | ifTrue => cases hw
+  | ifFalse => cases hw
+  | whileFalse s b' c' hb =>
+    cases hw
+    have hB := Boolean.compile_correct b true
+      (-(↑c.emit.length +
+        ↑(b.compile true 0).length)) st s
+    rw [hb] at hB
+    exact Correct.run
+      (b.compile false (c.emit.length
+        + (b.compile true 0).length)
+        ++ c.emit) []
+      (by simp [hW])
+      (by simp)
+      (by simp [hW] <;> omega) hB
+  | whileTrue s s1 s2 b' c' hb h1 h2 _ ih2 =>
+    cases hw
+    have hB := Boolean.compile_correct b true
+      (-(↑c.emit.length +
+        ↑(b.compile true 0).length)) st s
+    rw [hb] at hB
+    refine Steps.trans (Correct.run
+      (b.compile false (c.emit.length
+        + (b.compile true 0).length)
+        ++ c.emit) []
+      (by simp [hW])
+      (by simp)
+      (q' := ↑(b.compile false
+        (↑c.emit.length +
+          ↑(b.compile true 0).length)).length)
+      (by simp <;> omega) hB) ?_
+    refine Steps.trans (Correct.run
+      (b.compile false (c.emit.length
+        + (b.compile true 0).length))
+      (b.compile true
+        (-(↑c.emit.length +
+          ↑(b.compile true 0).length)))
+      (by simp [hW])
+      (by simp)
+      (q' := ↑(b.compile false
+        (↑c.emit.length +
+          ↑(b.compile true 0).length)).length
+        + ↑c.emit.length)
+      (by omega)
+      (hc h1 st)) ?_
+    exact ih2 st rfl
+
+-- The main theorem.
+-- If c takes s to s' (Exec),
+-- C(c), from pc 0, ends just past
+-- its code with the stack as it
+-- was and store s'.
 -- Induction on c; loops use
--- Loop.simple / Loop.correct.
-theorem Command.gen_both
+-- Command.while_test.
+theorem Command.emit_correct'
     (c : Command) :
-    ∀ r, c.CodeOK r ∧ c.LastOK r := by
+    ∀ {s s' : State}, Exec c s s' →
+    ∀ st, Steps c.emit
+      ⟨0, st, s⟩
+      ⟨c.emit.length, st, s'⟩ := by
   induction c with
   | skip =>
-    intro r
-    refine ⟨?_, Command.lastOK_skip r⟩
-    intro s s' hr h st
+    intro s s' h st
     cases h
     exact Steps.refl _ _
   | assign x a =>
-    intro r
-    refine ⟨?_, Command.lastOK_assign r x a⟩
-    intro s s' hr h st
+    intro s s' h st
     cases h
-    simp only [Command.gen]
+    simp only [Command.emit]
     refine Steps.trans (Correct.run [] [.str x]
       (by simp) (by simp) rfl
       (Arithmetic.compile_correct a st s)) ?_
@@ -448,215 +525,239 @@ theorem Command.gen_both
     simp only [step, hf]
     simp [offset]
   | seq c1 c2 ih1 ih2 =>
-    intro r
-    obtain ⟨ih1, ih1L⟩ := ih1 r
-    obtain ⟨ih2, ih2L⟩ := ih2 (c1.after r)
-    refine ⟨?_, Command.lastOK_seq r c1 c2
-      ih1 ih1L ih2 ih2L⟩
-    intro s s' hr h st
+    intro s s' h st
     cases h with
     | seq _ s1 _ _ _ h1 h2 =>
-    simp only [Command.gen]
-    refine Steps.trans (Correct.run []
-      (c2.gen (c1.after r))
-      (by simp) (by simp) rfl (ih1 hr h1 st)) ?_
-    exact Correct.run (c1.gen r) []
+    simp only [Command.emit]
+    refine Steps.trans (Correct.run [] c2.emit
+      (by simp) (by simp) rfl (ih1 h1 st)) ?_
+    exact Correct.run c1.emit []
       (by simp) (by simp) (by simp <;> omega)
-      (ih2 (Command.after_agree h1 hr) h2 st)
+      (ih2 h2 st)
   | ifte b c1 c2 ih1 ih2 =>
-    intro r
-    obtain ⟨ih1, -⟩ := ih1 r
-    obtain ⟨ih2, -⟩ := ih2 r
-    refine ⟨?_, Command.lastOK_ifte r b c1 c2
-      ih1 ih2⟩
-    intro s s' hr h st
-    cases hk : (b.pe r).const with
+    intro s s' h st
+    cases hk : b.const with
     | some v =>
-      have hv := fun s => Boolean.const_eval (b.pe r) v s hk
+      have hv := fun s => Boolean.const_eval b v s hk
       cases v
-      · simp only [Command.gen, hk]
+      · simp only [Command.emit, hk]
         cases h with
         | ifTrue _ _ _ _ _ hb h1 =>
-          rw [← Boolean.pe_eval hr, hv] at hb
+          rw [hv] at hb
           cases hb
         | ifFalse _ _ _ _ _ hb h2 =>
-          exact ih2 hr h2 st
-      · simp only [Command.gen, hk]
+          exact ih2 h2 st
+      · simp only [Command.emit, hk]
         cases h with
         | ifTrue _ _ _ _ _ hb h1 =>
-          exact ih1 hr h1 st
+          exact ih1 h1 st
         | ifFalse _ _ _ _ _ hb h2 =>
-          rw [← Boolean.pe_eval hr, hv] at hb
+          rw [hv] at hb
           cases hb
     | none =>
-    by_cases hz : (c2.gen r).length = 0
-    · have he : (c2.gen r) = [] :=
+    by_cases hz : c2.emit.length = 0
+    · have he : c2.emit = [] :=
         List.eq_nil_of_length_eq_zero hz
-      simp only [Command.gen, hk, hz, ↓reduceIte]
+      simp only [Command.emit, hk, hz, ↓reduceIte]
       cases h with
       | ifTrue _ _ _ _ _ hb h1 =>
-        have hB := Boolean.compile_correct (b.pe r) false
-          (c1.gen r).length st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b false
+          c1.emit.length st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          (c1.gen r)
+          c1.emit
           (by simp) (by simp) rfl hB) ?_
         exact Correct.run
-          ((b.pe r).compile false (c1.gen r).length) []
+          (b.compile false c1.emit.length) []
           (by simp) (by simp)
-          (by simp <;> omega) (ih1 hr h1 st)
+          (by simp <;> omega) (ih1 h1 st)
       | ifFalse _ _ _ _ _ hb h2 =>
-        have hB := Boolean.compile_correct (b.pe r) false
-          (c1.gen r).length st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b false
+          c1.emit.length st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          (c1.gen r)
+          c1.emit
           (by simp) (by simp) rfl hB) ?_
         exact Correct.run
-          ((b.pe r).compile false (c1.gen r).length
-            ++ (c1.gen r)) []
+          (b.compile false c1.emit.length
+            ++ c1.emit) []
           (by simp [he]) (by simp <;> omega)
-          (by simp [he] <;> omega) (ih2 hr h2 st)
-    by_cases hz1 : (c1.gen r).length = 0
-    · have he : (c1.gen r) = [] :=
+          (by simp [he] <;> omega) (ih2 h2 st)
+    by_cases hz1 : c1.emit.length = 0
+    · have he : c1.emit = [] :=
         List.eq_nil_of_length_eq_zero hz1
-      simp only [Command.gen, hk, hz, hz1,
+      simp only [Command.emit, hk, hz, hz1,
         ↓reduceIte]
       cases h with
       | ifTrue _ _ _ _ _ hb h1 =>
-        have hB := Boolean.compile_correct (b.pe r) true
-          (c2.gen r).length st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b true
+          c2.emit.length st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          (c2.gen r)
+          c2.emit
           (by simp) (by simp) rfl hB) ?_
         exact Correct.run
-          ((b.pe r).compile true (c2.gen r).length
-            ++ (c2.gen r)) []
+          (b.compile true c2.emit.length
+            ++ c2.emit) []
           (by simp [he]) (by simp <;> omega)
-          (by simp [he] <;> omega) (ih1 hr h1 st)
+          (by simp [he] <;> omega) (ih1 h1 st)
       | ifFalse _ _ _ _ _ hb h2 =>
-        have hB := Boolean.compile_correct (b.pe r) true
-          (c2.gen r).length st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b true
+          c2.emit.length st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          (c2.gen r)
+          c2.emit
           (by simp) (by simp) rfl hB) ?_
         exact Correct.run
-          ((b.pe r).compile true (c2.gen r).length) []
+          (b.compile true c2.emit.length) []
           (by simp) (by simp)
-          (by simp <;> omega) (ih2 hr h2 st)
-    · simp only [Command.gen, hk, hz, hz1,
+          (by simp <;> omega) (ih2 h2 st)
+    · simp only [Command.emit, hk, hz, hz1,
         ↓reduceIte]
       cases h with
       | ifTrue _ _ _ _ _ hb h1 =>
-        have hB := Boolean.compile_correct (b.pe r) false
-          ((c1.gen r).length + 1) st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b false
+          (c1.emit.length + 1) st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          ((c1.gen r) ++ [.jmp ((c2.gen r).length + 1)]
-            ++ (c2.gen r))
+          (c1.emit ++ [.jmp (c2.emit.length + 1)]
+            ++ c2.emit)
           (by simp) (by simp) rfl hB) ?_
         refine Steps.trans (Correct.run
-          ((b.pe r).compile false ((c1.gen r).length + 1))
-          ([.jmp ((c2.gen r).length + 1)]
-            ++ (c2.gen r))
-          (by simp) (by simp) rfl (ih1 hr h1 st)) ?_
+          (b.compile false (c1.emit.length + 1))
+          ([.jmp (c2.emit.length + 1)]
+            ++ c2.emit)
+          (by simp) (by simp) rfl (ih1 h1 st)) ?_
         refine Correct.one_at
-          ((b.pe r).compile false ((c1.gen r).length + 1)
-            ++ (c1.gen r))
-          (c2.gen r) (.jmp ((c2.gen r).length + 1))
+          (b.compile false (c1.emit.length + 1)
+            ++ c1.emit)
+          c2.emit (.jmp (c2.emit.length + 1))
           (by simp) (by simp; omega) ?_
         intro hf
         simp only [step, hf]
         simp [offset]
         omega
       | ifFalse _ _ _ _ _ hb h2 =>
-        have hB := Boolean.compile_correct (b.pe r) false
-          ((c1.gen r).length + 1) st s
-        rw [Boolean.pe_eval hr, hb] at hB
+        have hB := Boolean.compile_correct b false
+          (c1.emit.length + 1) st s
+        rw [hb] at hB
         refine Steps.trans (Correct.run []
-          ((c1.gen r) ++ [.jmp ((c2.gen r).length + 1)]
-            ++ (c2.gen r))
+          (c1.emit ++ [.jmp (c2.emit.length + 1)]
+            ++ c2.emit)
           (by simp) (by simp) rfl hB) ?_
         exact Correct.run
-          ((b.pe r).compile false ((c1.gen r).length + 1)
-            ++ (c1.gen r)
-            ++ [.jmp ((c2.gen r).length + 1)]) []
+          (b.compile false (c1.emit.length + 1)
+            ++ c1.emit
+            ++ [.jmp (c2.emit.length + 1)]) []
           (by simp) (by simp <;> omega)
-          (by simp <;> omega) (ih2 hr h2 st)
+          (by simp <;> omega) (ih2 h2 st)
   | whil b c ih =>
-    intro r
-    refine ⟨?_, Command.lastOK_whil r b c⟩
-    intro s s' hr h st
-    obtain ⟨ih, ihL⟩ := ih (r.drop (.whil b c))
-    by_cases hk : (b.pe r).const = some false
-    · have hv := Boolean.const_eval (b.pe r) false s hk
-      rw [Boolean.pe_eval hr] at hv
-      simp only [Command.gen, hk]
+    intro s s' h st
+    by_cases hk : b.const = some false
+    · have hv := fun s =>
+        Boolean.const_eval b false s hk
+      simp only [Command.emit, hk]
       cases h with
       | whileFalse _ _ _ hb =>
         exact Steps.refl _ _
       | whileTrue _ s1 _ _ _ hb h1 h2 =>
         rw [hv] at hb
         cases hb
-    rw [Command.whil_code r b c hk]
-    have hI := Env.agree_drop hr (.whil b c)
-    have hstep : ∀ {s s1 : State},
-        (r.drop (.whil b c)).Agree s →
-        Exec c s s1 →
-        (r.drop (.whil b c)).Agree s1 :=
-      fun h1 h2 => Env.agree_drop_body h1 h2
-    cases hl : c.lastIf (r.drop (.whil b c)) with
-    | none =>
-      simp only [Command.loopCode]
-      exact Loop.simple
-        (Boolean.compile_length b true _ 0)
-        (fun h1 h2 st => ih h1 h2 st)
-        (fun st s => Boolean.compile_correct b true _ st s)
-        hstep
-        (fun st => by
-          rw [← Boolean.pe_eval hr b]
-          exact Boolean.compile_correct _ false _ st s)
-        hI h st
-    | some q =>
-      obtain ⟨P, e, X, Y⟩ := q
-      simp only [Command.loopCode]
-      exact Loop.correct
-        (Boolean.compile_length b true _ 0)
-        (Boolean.compile_length b true _ 0)
-        (fun h1 h2 => ihL P e X Y hl h1 h2)
-        (fun st s => Boolean.compile_correct e false _ st s)
-        (fun st s => Boolean.compile_correct b true _ st s)
-        (fun st s => Boolean.compile_correct b true _ st s)
-        hstep
-        (fun st => by
-          rw [← Boolean.pe_eval hr b]
-          exact Boolean.compile_correct _ false _ st s)
-        hI h st
+    have hW := Command.whil_code b c hk
+    have hL := Boolean.compile_length b true
+      (-(↑c.emit.length +
+        ↑(b.compile true 0).length)) 0
+    cases h with
+    | whileFalse _ _ _ hb =>
+      have hB := Boolean.compile_correct b false
+        (↑c.emit.length +
+          ↑(b.compile true 0).length) st s
+      rw [hb] at hB
+      exact Correct.run []
+        (c.emit ++ b.compile true
+          (-(↑c.emit.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        (by simp [hW] <;> omega) hB
+    | whileTrue _ s1 _ _ _ hb h1 h2 =>
+      have hB := Boolean.compile_correct b false
+        (↑c.emit.length +
+          ↑(b.compile true 0).length) st s
+      rw [hb] at hB
+      refine Steps.trans (Correct.run []
+        (c.emit ++ b.compile true
+          (-(↑c.emit.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        rfl hB) ?_
+      refine Steps.trans (Correct.run
+        (b.compile false (c.emit.length
+          + (b.compile true 0).length))
+        (b.compile true
+          (-(↑c.emit.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        (q' := ↑(b.compile false
+          (↑c.emit.length +
+            ↑(b.compile true 0).length)).length
+          + ↑c.emit.length)
+        (by omega) (ih h1 st)) ?_
+      exact Command.while_test b c hk ih h2 st
 
-theorem Command.compile_correct'
-    (c : Command) :
-    ∀ {s s' : State}, Exec c s s' →
-    ∀ st, Steps c.compile
-      ⟨0, st, s⟩
-      ⟨c.compile.length, st, s'⟩ :=
-  fun h st => ((Command.gen_both
-    c.opt.lil.close.cprop.opt.close.split.opt.close.facts.cprop.opt.close.unroll.opt)
-    Env.empty).1 (Env.agree_empty _)
-    (Command.exec_opt (Command.exec_unroll _ (Command.exec_close
-      (Command.exec_opt (Command.exec_cprop
-      (Command.exec_facts (Command.exec_close
-      (Command.exec_opt (Command.exec_split _
-        (Command.exec_close (Command.exec_opt (Command.exec_cprop
-          (Command.exec_close (Command.exec_lil _ (Command.exec_opt h))))))))))))))) st
+-- Every run of c is a run of
+-- c.polish n.
+theorem Command.exec_polish : ∀ (n : Nat) {c : Command}
+    {s s' : State}, Exec c s s' → Exec (Command.polish n c) s s'
+  | 0, _, _, _, h => h
+  | n + 1, _, _, _, h => by
+    simp only [Command.polish]
+    exact Command.exec_polish n (Command.exec_opt (Command.exec_sink
+      (Command.exec_ra _ (Command.exec_opt (Command.exec_kprop h)))))
 
--- The form used by Spec.
+-- The form used by Spec:
+-- simplify, close loops, peel,
+-- simplify, close loops again,
+-- guard equality tests (band),
+-- split loops, simplify, close
+-- loops, facts, simplify,
+-- unroll, simplify, propagate
+-- constants once more
+-- (kprop), simplify, split
+-- (for tests the unrolled
+-- loops never change),
+-- simplify, sink assignments
+-- into ifs (sink),
+-- simplify, 3 rounds of polish,
+-- then emit, then thread jumps
+-- twice. A run
+-- of c is a run of
+-- c.opt.close.cprop.opt.close
+--   .band.split.opt.close
+--   .facts.opt
+--   .unroll.opt.kprop.opt
+--   .split.opt.ra.sink.opt
+--   then polished,
+-- and emit is correct for
+-- that. Threading keeps a run
+-- that ends past the code.
 theorem Command.compile_correct
     {c : Command} {s s' : State}
     (h : Exec c s s')
     (st : List Nat) :
     Steps c.compile
       ⟨0, st, s⟩
-      ⟨c.compile.length, st, s'⟩ :=
-  Command.compile_correct' c h st
+      ⟨c.compile.length, st, s'⟩ := by
+  unfold Command.compile
+  rw [Thread.length_pass, Thread.length_pass]
+  refine Thread.steps_pass (Thread.steps_pass ?_ rfl)
+    (by simp [Thread.length_pass])
+  exact Command.emit_correct'
+    (Command.polish 3
+      c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.cprop.opt.close.unroll.opt.kprop.opt.split.opt.ra.sink.opt)
+    (Command.exec_polish 3 <| Command.exec_opt (Command.exec_sink (Command.exec_ra _
+      (Command.exec_opt (Command.exec_split _ (Command.exec_opt (Command.exec_kprop (Command.exec_opt (Command.exec_unroll _ (Command.exec_close
+      (Command.exec_opt (Command.exec_cprop
+      (Command.exec_facts (Command.exec_close
+      (Command.exec_opt (Command.exec_split _
+        (Command.exec_band (Command.exec_close (Command.exec_opt (Command.exec_cprop
+          (Command.exec_close (Command.exec_lil _ (Command.exec_opt h))))))))))))))))))))))) st
