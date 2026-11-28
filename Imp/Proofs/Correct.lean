@@ -289,25 +289,206 @@ theorem Boolean.compile_correct
             (by simp [Boolean.eval, ha] <;> omega)
             (ihb true k st))
 
+-- Length of B(b, f, k) does
+-- not depend on k.
+theorem Boolean.compile_length
+    (b : Boolean) (f : Bool) (k k' : Int) :
+    (b.compile f k).length =
+      (b.compile f k').length := by
+  induction b generalizing f k k' with
+  | tru => cases f <;> simp [Boolean.compile]
+  | fal => cases f <;> simp [Boolean.compile]
+  | eq a b => cases f <;> simp [Boolean.compile]
+  | leq a b => cases f <;> simp [Boolean.compile]
+  | not a ih =>
+    simp only [Boolean.compile]
+    exact ih _ _ _
+  | and a b iha ihb =>
+    cases f
+    · simp only [Boolean.compile, List.length_append]
+      have h1 := iha false
+        ((b.compile false k).length + k) 0
+      have h2 := iha false
+        ((b.compile false k').length + k') 0
+      have h3 := ihb false k k'
+      omega
+    · simp only [Boolean.compile, List.length_append]
+      have h1 := iha false
+        (b.compile true k).length 0
+      have h2 := iha false
+        (b.compile true k').length 0
+      have h3 := ihb true k k'
+      omega
+
+-- K(b) = some v means b has
+-- value v in every store.
+theorem Boolean.const_eval
+    (b : Boolean) (v : Bool) (s : State)
+    (h : b.const = some v) :
+    Boolean.eval s b = v := by
+  induction b generalizing v with
+  | tru =>
+    simp [Boolean.const] at h
+    simp [Boolean.eval, h]
+  | fal =>
+    simp [Boolean.const] at h
+    simp [Boolean.eval, h]
+  | eq a b => simp [Boolean.const] at h
+  | leq a b => simp [Boolean.const] at h
+  | not a ih =>
+    simp only [Boolean.const] at h
+    cases ha : a.const with
+    | none => simp [ha] at h
+    | some w =>
+      rw [ha] at h
+      have := ih w ha
+      cases w <;> cases v <;> simp_all [Boolean.eval]
+  | and a b iha ihb =>
+    simp only [Boolean.const] at h
+    cases ha : a.const with
+    | none =>
+      cases hb : b.const with
+      | none => simp [ha, hb] at h
+      | some w =>
+        cases w
+        · simp [ha, hb] at h
+          subst h
+          simp [Boolean.eval, ihb false hb]
+        · simp [ha, hb] at h
+    | some u =>
+      cases u
+      · simp [ha] at h
+        subst h
+        simp [Boolean.eval, iha false ha]
+      · cases hb : b.const with
+        | none => simp [ha, hb] at h
+        | some w =>
+          cases w
+          · simp [ha, hb] at h
+            subst h
+            simp [Boolean.eval, ihb false hb]
+          · simp [ha, hb] at h
+            subst h
+            simp [Boolean.eval, iha true ha,
+              ihb true hb]
+
 -- 5. Command correctness.
+
+-- The loop code, when K(b) is
+-- not false.
+theorem Command.whil_code
+    (b : Boolean) (c : Command)
+    (hk : b.const ≠ some false) :
+    (Command.whil b c).compile =
+      b.compile false (↑c.compile.length +
+        ↑(b.compile true 0).length)
+      ++ c.compile
+      ++ b.compile true
+        (-(↑c.compile.length +
+          ↑(b.compile true 0).length)) := by
+  cases h : b.const with
+  | none => simp [Command.compile, h]
+  | some v =>
+    cases v
+    · exact absurd h hk
+    · simp [Command.compile, h]
+
+-- The loop, from its test:
+-- start at Bt (pc |Bf| + |Cb|)
+-- and end past the code.
+-- Induction on the while run.
+theorem Command.while_test
+    (b : Boolean) (c : Command)
+    (hk : b.const ≠ some false)
+    (hc : ∀ {s s' : State}, Exec c s s' →
+      ∀ st, Steps c.compile ⟨0, st, s⟩
+        ⟨c.compile.length, st, s'⟩)
+    {s s' : State}
+    (h : Exec (.whil b c) s s')
+    (st : List Nat) :
+    Steps (Command.whil b c).compile
+      ⟨(b.compile false (c.compile.length
+          + (b.compile true 0).length)).length
+        + c.compile.length, st, s⟩
+      ⟨(Command.whil b c).compile.length,
+        st, s'⟩ := by
+  have hL := Boolean.compile_length b true
+    (-(↑c.compile.length +
+      ↑(b.compile true 0).length)) 0
+  have hW := Command.whil_code b c hk
+  generalize hw : Command.whil b c = w at h
+  induction h generalizing st with
+  | skip => cases hw
+  | assign => cases hw
+  | seq => cases hw
+  | ifTrue => cases hw
+  | ifFalse => cases hw
+  | whileFalse s b' c' hb =>
+    cases hw
+    have hB := Boolean.compile_correct b true
+      (-(↑c.compile.length +
+        ↑(b.compile true 0).length)) st s
+    rw [hb] at hB
+    exact Correct.run
+      (b.compile false (c.compile.length
+        + (b.compile true 0).length)
+        ++ c.compile) []
+      (by simp [hW])
+      (by simp)
+      (by simp [hW] <;> omega) hB
+  | whileTrue s s1 s2 b' c' hb h1 h2 _ ih2 =>
+    cases hw
+    have hB := Boolean.compile_correct b true
+      (-(↑c.compile.length +
+        ↑(b.compile true 0).length)) st s
+    rw [hb] at hB
+    refine Steps.trans (Correct.run
+      (b.compile false (c.compile.length
+        + (b.compile true 0).length)
+        ++ c.compile) []
+      (by simp [hW])
+      (by simp)
+      (q' := ↑(b.compile false
+        (↑c.compile.length +
+          ↑(b.compile true 0).length)).length)
+      (by simp <;> omega) hB) ?_
+    refine Steps.trans (Correct.run
+      (b.compile false (c.compile.length
+        + (b.compile true 0).length))
+      (b.compile true
+        (-(↑c.compile.length +
+          ↑(b.compile true 0).length)))
+      (by simp [hW])
+      (by simp)
+      (q' := ↑(b.compile false
+        (↑c.compile.length +
+          ↑(b.compile true 0).length)).length
+        + ↑c.compile.length)
+      (by omega)
+      (hc h1 st)) ?_
+    exact ih2 st rfl
+
 -- The main theorem.
 -- If c takes s to s' (Exec),
 -- C(c), from pc 0, ends just past
 -- its code with the stack as it
 -- was and store s'.
--- Prove it by induction on the
--- Exec derivation h, not on c.
-theorem Command.compile_correct
-    {c : Command} {s s' : State}
-    (h : Exec c s s')
-    (st : List Nat) :
-    Steps c.compile
+-- Induction on c; loops use
+-- Command.while_test.
+theorem Command.compile_correct'
+    (c : Command) :
+    ∀ {s s' : State}, Exec c s s' →
+    ∀ st, Steps c.compile
       ⟨0, st, s⟩
       ⟨c.compile.length, st, s'⟩ := by
-  induction h generalizing st with
-  | skip s =>
+  induction c with
+  | skip =>
+    intro s s' h st
+    cases h
     exact Steps.refl _ _
-  | assign s x a =>
+  | assign x a =>
+    intro s s' h st
+    cases h
     simp only [Command.compile]
     refine Steps.trans (Correct.run [] [.str x]
       (by simp) (by simp) rfl
@@ -317,86 +498,192 @@ theorem Command.compile_correct
     intro hf
     simp only [step, hf]
     simp [offset]
-  | seq s s1 s2 c1 c2 h1 h2 ih1 ih2 =>
+  | seq c1 c2 ih1 ih2 =>
+    intro s s' h st
+    cases h with
+    | seq _ s1 _ _ _ h1 h2 =>
     simp only [Command.compile]
     refine Steps.trans (Correct.run [] c2.compile
-      (by simp) (by simp) rfl (ih1 st)) ?_
+      (by simp) (by simp) rfl (ih1 h1 st)) ?_
     exact Correct.run c1.compile []
-      (by simp) (by simp) (by simp <;> omega) (ih2 st)
-  | ifTrue s s' b c1 c2 hb h1 ih =>
-    simp only [Command.compile]
-    have hB := Boolean.compile_correct b false
-      (c1.compile.length + 1) st s
-    rw [hb] at hB
-    refine Steps.trans (Correct.run []
-      (c1.compile ++ [.jmp (c2.compile.length + 1)]
-        ++ c2.compile)
-      (by simp) (by simp) rfl hB) ?_
-    refine Steps.trans (Correct.run
-      (b.compile false (c1.compile.length + 1))
-      ([.jmp (c2.compile.length + 1)] ++ c2.compile)
-      (by simp) (by simp) rfl (ih st)) ?_
-    refine Correct.one_at
-      (b.compile false (c1.compile.length + 1)
-        ++ c1.compile)
-      c2.compile (.jmp (c2.compile.length + 1))
-      (by simp) (by simp; omega) ?_
-    intro hf
-    simp only [step, hf]
-    simp [offset]
-    omega
-  | ifFalse s s' b c1 c2 hb h2 ih =>
-    simp only [Command.compile]
-    have hB := Boolean.compile_correct b false
-      (c1.compile.length + 1) st s
-    rw [hb] at hB
-    refine Steps.trans (Correct.run []
-      (c1.compile ++ [.jmp (c2.compile.length + 1)]
-        ++ c2.compile)
-      (by simp) (by simp) rfl hB) ?_
-    exact Correct.run
-      (b.compile false (c1.compile.length + 1)
-        ++ c1.compile
-        ++ [.jmp (c2.compile.length + 1)]) []
-      (by simp) (by simp <;> omega)
-      (by simp <;> omega) (ih st)
-  | whileFalse s b c hb =>
-    simp only [Command.compile]
-    have hB := Boolean.compile_correct b false
-      (c.compile.length + 1) st s
-    rw [hb] at hB
-    exact Correct.run []
-      (c.compile ++ [.jmp (-(↑(b.compile false
-        (↑c.compile.length + 1)).length +
-        ↑c.compile.length))])
-      (by simp) (by simp)
-      (by simp <;> omega) hB
-  | whileTrue s s1 s2 b c hb h1 h2 ih1 ih2 =>
-    have hB := Boolean.compile_correct b false
-      (c.compile.length + 1) st s
-    rw [hb] at hB
-    refine Steps.trans (Correct.run []
-      (c.compile ++ [.jmp (-(↑(b.compile false
-        (↑c.compile.length + 1)).length +
-        ↑c.compile.length))])
-      (by simp [Command.compile]) (by simp) rfl hB) ?_
-    refine Steps.trans (Correct.run
-      (b.compile false (c.compile.length + 1))
-      [.jmp (-(↑(b.compile false
-        (↑c.compile.length + 1)).length +
-        ↑c.compile.length))]
-      (by simp [Command.compile]) (by simp) rfl
-      (ih1 st)) ?_
-    refine Steps.trans (Correct.one_at
-      (b.compile false (c.compile.length + 1)
-        ++ c.compile) []
-      (.jmp (-(↑(b.compile false
-        (↑c.compile.length + 1)).length +
-        ↑c.compile.length)))
-      (c' := ⟨0, st, s1⟩)
-      (by simp [Command.compile]) (by simp; omega) ?_)
-      (ih2 st)
-    intro hf
-    simp only [step, hf]
-    simp [offset]
-    omega
+      (by simp) (by simp) (by simp <;> omega)
+      (ih2 h2 st)
+  | ifte b c1 c2 ih1 ih2 =>
+    intro s s' h st
+    cases hk : b.const with
+    | some v =>
+      have hv := fun s => Boolean.const_eval b v s hk
+      cases v
+      · simp only [Command.compile, hk]
+        cases h with
+        | ifTrue _ _ _ _ _ hb h1 =>
+          rw [hv] at hb
+          cases hb
+        | ifFalse _ _ _ _ _ hb h2 =>
+          exact ih2 h2 st
+      · simp only [Command.compile, hk]
+        cases h with
+        | ifTrue _ _ _ _ _ hb h1 =>
+          exact ih1 h1 st
+        | ifFalse _ _ _ _ _ hb h2 =>
+          rw [hv] at hb
+          cases hb
+    | none =>
+    by_cases hz : c2.compile.length = 0
+    · have he : c2.compile = [] :=
+        List.eq_nil_of_length_eq_zero hz
+      simp only [Command.compile, hk, hz, ↓reduceIte]
+      cases h with
+      | ifTrue _ _ _ _ _ hb h1 =>
+        have hB := Boolean.compile_correct b false
+          c1.compile.length st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          c1.compile
+          (by simp) (by simp) rfl hB) ?_
+        exact Correct.run
+          (b.compile false c1.compile.length) []
+          (by simp) (by simp)
+          (by simp <;> omega) (ih1 h1 st)
+      | ifFalse _ _ _ _ _ hb h2 =>
+        have hB := Boolean.compile_correct b false
+          c1.compile.length st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          c1.compile
+          (by simp) (by simp) rfl hB) ?_
+        exact Correct.run
+          (b.compile false c1.compile.length
+            ++ c1.compile) []
+          (by simp [he]) (by simp <;> omega)
+          (by simp [he] <;> omega) (ih2 h2 st)
+    by_cases hz1 : c1.compile.length = 0
+    · have he : c1.compile = [] :=
+        List.eq_nil_of_length_eq_zero hz1
+      simp only [Command.compile, hk, hz, hz1,
+        ↓reduceIte]
+      cases h with
+      | ifTrue _ _ _ _ _ hb h1 =>
+        have hB := Boolean.compile_correct b true
+          c2.compile.length st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          c2.compile
+          (by simp) (by simp) rfl hB) ?_
+        exact Correct.run
+          (b.compile true c2.compile.length
+            ++ c2.compile) []
+          (by simp [he]) (by simp <;> omega)
+          (by simp [he] <;> omega) (ih1 h1 st)
+      | ifFalse _ _ _ _ _ hb h2 =>
+        have hB := Boolean.compile_correct b true
+          c2.compile.length st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          c2.compile
+          (by simp) (by simp) rfl hB) ?_
+        exact Correct.run
+          (b.compile true c2.compile.length) []
+          (by simp) (by simp)
+          (by simp <;> omega) (ih2 h2 st)
+    · simp only [Command.compile, hk, hz, hz1,
+        ↓reduceIte]
+      cases h with
+      | ifTrue _ _ _ _ _ hb h1 =>
+        have hB := Boolean.compile_correct b false
+          (c1.compile.length + 1) st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          (c1.compile ++ [.jmp (c2.compile.length + 1)]
+            ++ c2.compile)
+          (by simp) (by simp) rfl hB) ?_
+        refine Steps.trans (Correct.run
+          (b.compile false (c1.compile.length + 1))
+          ([.jmp (c2.compile.length + 1)]
+            ++ c2.compile)
+          (by simp) (by simp) rfl (ih1 h1 st)) ?_
+        refine Correct.one_at
+          (b.compile false (c1.compile.length + 1)
+            ++ c1.compile)
+          c2.compile (.jmp (c2.compile.length + 1))
+          (by simp) (by simp; omega) ?_
+        intro hf
+        simp only [step, hf]
+        simp [offset]
+        omega
+      | ifFalse _ _ _ _ _ hb h2 =>
+        have hB := Boolean.compile_correct b false
+          (c1.compile.length + 1) st s
+        rw [hb] at hB
+        refine Steps.trans (Correct.run []
+          (c1.compile ++ [.jmp (c2.compile.length + 1)]
+            ++ c2.compile)
+          (by simp) (by simp) rfl hB) ?_
+        exact Correct.run
+          (b.compile false (c1.compile.length + 1)
+            ++ c1.compile
+            ++ [.jmp (c2.compile.length + 1)]) []
+          (by simp) (by simp <;> omega)
+          (by simp <;> omega) (ih2 h2 st)
+  | whil b c ih =>
+    intro s s' h st
+    by_cases hk : b.const = some false
+    · have hv := fun s =>
+        Boolean.const_eval b false s hk
+      simp only [Command.compile, hk]
+      cases h with
+      | whileFalse _ _ _ hb =>
+        exact Steps.refl _ _
+      | whileTrue _ s1 _ _ _ hb h1 h2 =>
+        rw [hv] at hb
+        cases hb
+    have hW := Command.whil_code b c hk
+    have hL := Boolean.compile_length b true
+      (-(↑c.compile.length +
+        ↑(b.compile true 0).length)) 0
+    cases h with
+    | whileFalse _ _ _ hb =>
+      have hB := Boolean.compile_correct b false
+        (↑c.compile.length +
+          ↑(b.compile true 0).length) st s
+      rw [hb] at hB
+      exact Correct.run []
+        (c.compile ++ b.compile true
+          (-(↑c.compile.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        (by simp [hW] <;> omega) hB
+    | whileTrue _ s1 _ _ _ hb h1 h2 =>
+      have hB := Boolean.compile_correct b false
+        (↑c.compile.length +
+          ↑(b.compile true 0).length) st s
+      rw [hb] at hB
+      refine Steps.trans (Correct.run []
+        (c.compile ++ b.compile true
+          (-(↑c.compile.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        rfl hB) ?_
+      refine Steps.trans (Correct.run
+        (b.compile false (c.compile.length
+          + (b.compile true 0).length))
+        (b.compile true
+          (-(↑c.compile.length +
+            ↑(b.compile true 0).length)))
+        (by simp [hW]) (by simp)
+        (q' := ↑(b.compile false
+          (↑c.compile.length +
+            ↑(b.compile true 0).length)).length
+          + ↑c.compile.length)
+        (by omega) (ih h1 st)) ?_
+      exact Command.while_test b c hk ih h2 st
+
+-- The form used by Spec.
+theorem Command.compile_correct
+    {c : Command} {s s' : State}
+    (h : Exec c s s')
+    (st : List Nat) :
+    Steps c.compile
+      ⟨0, st, s⟩
+      ⟨c.compile.length, st, s'⟩ :=
+  Command.compile_correct' c h st

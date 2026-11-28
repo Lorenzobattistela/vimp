@@ -125,6 +125,27 @@ def Boolean.compile : Boolean → Bool → Int → List MachineInstruction
         let B1 := compile a false (B2.length)
         B1 ++ B2
 
+-- Constant conditions: K(b).
+-- K(b) = some v when b has the
+-- value v in every store,
+-- found from its shape alone.
+-- Otherwise none.
+def Boolean.const : Boolean → Option Bool
+    | tru => some true
+    | fal => some false
+    | eq _ _ => none
+    | leq _ _ => none
+    | not a =>
+        match a.const with
+        | some v => some (!v)
+        | none => none
+    | and a b =>
+        match a.const, b.const with
+        | some false, _ => some false
+        | _, some false => some false
+        | some true, some true => some true
+        | _, _ => none
+
 -- Compiling commands: C(c)
 -- If Exec c σ σ', then running
 -- C(c) from (0, st, σ) ends at
@@ -153,7 +174,19 @@ def Command.compile : Command → List MachineInstruction
     | seq c1 c2 =>
         c1.compile ++ c2.compile
 
-    -- ifte b c₁ c₂:
+    -- ifte b c₁ c₂, K(b) = v:
+    --   C(c₁) if v, else C(c₂).
+    --
+    -- ifte b c₁ c₂, C₂ empty:
+    --   B(b, false, |C₁|) ++ C₁
+    -- b false: B jumps over C₁.
+    -- No jmp needed at all.
+    --
+    -- ifte b c₁ c₂, C₁ empty:
+    --   B(b, true, |C₂|) ++ C₂
+    -- b true: B jumps over C₂.
+    --
+    -- ifte b c₁ c₂, otherwise:
     --   C₁ = C(c₁), C₂ = C(c₂)
     --   B(b, false, |C₁| + 1)
     --   ++ C₁
@@ -166,24 +199,46 @@ def Command.compile : Command → List MachineInstruction
     | ifte b c1 c2 =>
         let C1 := c1.compile
         let C2 := c2.compile
-        Boolean.compile b false (C1.length + 1)
-        ++ C1
-        ++ [jmp (C2.length + 1)]
-        ++ C2
+        match b.const with
+        | some true => C1
+        | some false => C2
+        | none =>
+            if C2.length = 0 then
+                Boolean.compile b false C1.length
+                ++ C1
+            else if C1.length = 0 then
+                Boolean.compile b true C2.length
+                ++ C2
+            else
+                Boolean.compile b false (C1.length + 1)
+                ++ C1
+                ++ [jmp (C2.length + 1)]
+                ++ C2
 
-    -- whil b c:
+    -- whil b c, K(b) = false:
+    --   C = [] (body never runs).
+    --
+    -- whil b c (test at bottom):
     --   Cb = C(c)
-    --   Bb = B(b, false, |Cb| + 1)
-    --   Bb
-    --   ++ Cb
-    --   ++ [jmp (-(|Bb| + |Cb|))]
-    -- b false: Bb jumps over Cb
-    -- and the jmp: loop exits.
-    -- b true: run Cb, then jmp
-    -- back to the start of Bb.
+    --   n  = |B(b, true, 0)|
+    --   (|B| does not depend on
+    --   its k, so n = |Bt|.)
+    --   Bf = B(b, false, |Cb| + n)
+    --   Bt = B(b, true, -(|Cb|+n))
+    --   Bf ++ Cb ++ Bt
+    -- Bf: b false on entry, jump
+    -- past the end.
+    -- Bt: b true, jump back to
+    -- the start of Cb; b false,
+    -- fall out the end.
+    -- Each iteration runs Cb and
+    -- one test, no extra jmp.
     | whil b c =>
-        let Cb := c.compile
-        let Bb := Boolean.compile b false (Cb.length + 1)
-        Bb
-        ++ Cb
-        ++ [jmp (-(Bb.length + Cb.length))]
+        match b.const with
+        | some false => []
+        | _ =>
+            let Cb := c.compile
+            let n := (Boolean.compile b true 0).length
+            let Bt := Boolean.compile b true (-(Cb.length + n))
+            let Bf := Boolean.compile b false (Cb.length + n)
+            Bf ++ Cb ++ Bt
