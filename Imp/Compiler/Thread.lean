@@ -49,3 +49,10 @@ def Thread.ins (p : List MachineInstruction) (i : Nat) :
 
 def Thread.pass (p : List MachineInstruction) : List MachineInstruction :=
     p.mapIdx (Thread.ins p)
+
+-- n passes, for longer chains
+-- (each pass shortens a chain
+-- of jmps by one).
+def Thread.iter : Nat → List MachineInstruction → List MachineInstruction
+    | 0, p => p
+    | n + 1, p => Thread.iter n (Thread.pass p)

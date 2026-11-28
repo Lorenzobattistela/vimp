@@ -242,3 +242,20 @@ theorem Thread.steps_pass {p : List MachineInstruction} {c c' : Config}
           simp only [hk, Option.some.injEq] at hs3
           subst hs3
           exact Steps.step _ _ _ _ h2 rest
+
+theorem Thread.length_iter : ∀ (n : Nat) (p : List MachineInstruction),
+    (Thread.iter n p).length = p.length
+  | 0, _ => rfl
+  | n + 1, p => by
+    simp only [Thread.iter]
+    rw [Thread.length_iter n, Thread.length_pass]
+
+-- n passes keep the run too.
+theorem Thread.steps_iter : ∀ (n : Nat) {p : List MachineInstruction}
+    {c c' : Config}, Steps p c c' → c'.pc = p.length →
+    Steps (Thread.iter n p) c c'
+  | 0, _, _, _, h, _ => h
+  | n + 1, p, _, _, h, he => by
+    simp only [Thread.iter]
+    exact Thread.steps_iter n (Thread.steps_pass h he)
+      (by rw [Thread.length_pass]; exact he)

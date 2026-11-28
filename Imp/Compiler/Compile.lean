@@ -1,8 +1,7 @@
 import Imp.Source.Syntax
 import Imp.Machine.Syntax
-import Imp.Compiler.Gen
-import Imp.Compiler.Peel
 import Imp.Compiler.Simp
+import Imp.Compiler.Peel
 import Imp.Compiler.Facts
 import Imp.Compiler.Close
 import Imp.Compiler.Split
@@ -12,6 +11,7 @@ import Imp.Compiler.Prop
 import Imp.Compiler.Band
 import Imp.Compiler.Sink
 import Imp.Compiler.Thread
+import Imp.Compiler.Tif
 
 -- The compiler: IMP to machine
 -- code.
@@ -164,74 +164,10 @@ def Boolean.const : Boolean → Option Bool
         | some true, some true => some true
         | _, _ => none
 
--- Loop code: W(b, b₀, Cb, L).
--- b₀ is the entry test: it has
--- the value of b whenever the
--- loop is entered (b folded
--- with what is known there).
---   n  = |B(b, true, 0)|
---   (|B| does not depend on
---   its k.)
---
--- No last if (L = none):
---   Bf = B(b₀, false, |Cb| + n)
---   Bt = B(b, true, -(|Cb|+n))
---   Bf ++ Cb ++ Bt
--- Bf: b false on entry, jump
--- past the end.
--- Bt: b true, jump back to
--- the start of Cb; b false,
--- fall out the end.
--- Each iteration runs Cb and
--- one test, no extra jmp.
---
--- Last if (P, e, X, Y): the
--- jmp after X would only go to
--- the test, so put a copy of
--- the test there instead:
---   E   = B(e, false, |X|+n+1)
---   m   = |P| + |E| + |X| + n
---   Bt₁ = B(b, true, -m)
---   J   = jmp (|Y| + n + 1)
---   Bt₂ = B(b, true,
---           -(m + 1 + |Y| + n))
---   Bf  = B(b₀, false,
---           m + 1 + |Y| + n)
---   Bf ++ P ++ E ++ X ++ Bt₁
---   ++ [J] ++ Y ++ Bt₂
--- Bt₁ and Bt₂ jump back to P.
--- J runs only when the loop
--- ends after X.
-def Command.loopCode (b b0 : Boolean)
-    (Cb : List MachineInstruction) :
-    Option (List MachineInstruction × Boolean ×
-        List MachineInstruction × List MachineInstruction)
-    → List MachineInstruction
-    | none =>
-        let n := (Boolean.compile b true 0).length
-        let Bt := Boolean.compile b true (-(Cb.length + n))
-        let Bf := Boolean.compile b0 false (Cb.length + n)
-        Bf ++ Cb ++ Bt
-    | some (P, e, X, Y) =>
-        let n := (Boolean.compile b true 0).length
-        let E := Boolean.compile e false (X.length + n + 1)
-        let m : Int := P.length + E.length + X.length + n
-        let Bt1 := Boolean.compile b true (-m)
-        let Bt2 := Boolean.compile b true
-            (-(m + 1 + Y.length + n))
-        let Bf := Boolean.compile b0 false
-            (m + 1 + Y.length + n)
-        Bf ++ P ++ E ++ X ++ Bt1
-        ++ [jmp (Y.length + n + 1)] ++ Y ++ Bt2
-
--- Compiling commands: G(ρ, c)
--- ρ: what is known about the
--- store when c starts (see
--- Gen.lean).
--- If Exec c σ σ' and σ agrees
--- with ρ, then running G(ρ, c)
--- from (0, st, σ) ends at
---   (|G(ρ, c)|, st, σ')
+-- Compiling commands: C(c)
+-- If Exec c σ σ', then running
+-- C(c) from (0, st, σ) ends at
+--   (|C(c)|, st, σ')
 -- pc just past the code, stack
 -- unchanged, store = σ'.
 --
@@ -239,135 +175,91 @@ def Command.loopCode (b b0 : Boolean)
 -- Lengths are Nat, offsets are
 -- Int: the backwards jump in
 -- while needs a negative one.
-mutual
-def Command.gen (r : Env) : Command → List MachineInstruction
+def Command.emit : Command → List MachineInstruction
     -- skip:
-    --   G(ρ, skip) = []
+    --   C(skip) = []
     | skip => []
 
     -- assign x a:
-    --   G(ρ, x := a) =
+    --   C(x := a) =
     --     C(a) ++ [str x]
     | assign x a =>
         a.compile ++ [str x]
 
     -- seq c₁ c₂:
-    --   G(ρ, c₁ ; c₂) =
-    --     G(ρ, c₁) ++ G(ρ₁, c₂)
-    --   ρ₁ = Post(ρ, c₁)
+    --   C(c₁ ; c₂) =
+    --     C(c₁) ++ C(c₂)
     | seq c1 c2 =>
-        c1.gen r ++ c2.gen (c1.after r)
+        c1.emit ++ c2.emit
 
-    -- ifte b c₁ c₂:
-    --   b' = Pb(ρ, b) is the test.
+    -- ifte b c₁ c₂, K(b) = v:
+    --   C(c₁) if v, else C(c₂).
     --
-    -- K(b') = v:
-    --   C₁ if v, else C₂.
-    --
-    -- C₂ empty:
-    --   B(b', false, |C₁|) ++ C₁
-    -- b' false: B jumps over C₁.
+    -- ifte b c₁ c₂, C₂ empty:
+    --   B(b, false, |C₁|) ++ C₁
+    -- b false: B jumps over C₁.
     -- No jmp needed at all.
     --
-    -- C₁ empty:
-    --   B(b', true, |C₂|) ++ C₂
-    -- b' true: B jumps over C₂.
+    -- ifte b c₁ c₂, C₁ empty:
+    --   B(b, true, |C₂|) ++ C₂
+    -- b true: B jumps over C₂.
     --
-    -- otherwise:
-    --   C₁ = G(ρ, c₁)
-    --   C₂ = G(ρ, c₂)
-    --   B(b', false, |C₁| + 1)
+    -- ifte b c₁ c₂, otherwise:
+    --   C₁ = C(c₁), C₂ = C(c₂)
+    --   B(b, false, |C₁| + 1)
     --   ++ C₁
     --   ++ [jmp (|C₂| + 1)]
     --   ++ C₂
-    -- b' false: B jumps over C₁
+    -- b false: B jumps over C₁
     -- and the jmp, into C₂.
-    -- b' true: run C₁, then jmp
+    -- b true: run C₁, then jmp
     -- over C₂ to the end.
     | ifte b c1 c2 =>
-        let b' := b.pe r
-        let C1 := c1.gen r
-        let C2 := c2.gen r
-        match b'.const with
+        let C1 := c1.emit
+        let C2 := c2.emit
+        match b.const with
         | some true => C1
         | some false => C2
         | none =>
             if C2.length = 0 then
-                Boolean.compile b' false C1.length
+                Boolean.compile b false C1.length
                 ++ C1
             else if C1.length = 0 then
-                Boolean.compile b' true C2.length
+                Boolean.compile b true C2.length
                 ++ C2
             else
-                Boolean.compile b' false (C1.length + 1)
+                Boolean.compile b false (C1.length + 1)
                 ++ C1
                 ++ [jmp (C2.length + 1)]
                 ++ C2
 
-    -- whil b c:
-    --   b₀ = Pb(ρ, b), entry test
-    --   ρ' = ρ without what the
-    --   loop may write; it holds
-    --   at every pass.
-    -- K(b₀) = false:
-    --   [] (body never runs).
-    -- otherwise (test at bottom):
-    --   W(b, b₀, G(ρ', c),
-    --     L(ρ', c))
+    -- whil b c, K(b) = false:
+    --   C = [] (body never runs).
+    --
+    -- whil b c (test at bottom):
+    --   Cb = C(c)
+    --   n  = |B(b, true, 0)|
+    --   (|B| does not depend on
+    --   its k, so n = |Bt|.)
+    --   Bf = B(b, false, |Cb| + n)
+    --   Bt = B(b, true, -(|Cb|+n))
+    --   Bf ++ Cb ++ Bt
+    -- Bf: b false on entry, jump
+    -- past the end.
+    -- Bt: b true, jump back to
+    -- the start of Cb; b false,
+    -- fall out the end.
+    -- Each iteration runs Cb and
+    -- one test, no extra jmp.
     | whil b c =>
-        let b0 := b.pe r
-        let r' := r.drop (.whil b c)
-        match b0.const with
+        match b.const with
         | some false => []
-        | _ => Command.loopCode b b0 (c.gen r')
-                (c.lastIf r')
-
--- Last if of a body: L(ρ, c).
--- L(ρ, c) = some (P, e, X, Y)
--- when G(ρ, c) can be seen as
---   P, then if e then X else Y
--- and that if needs a jmp.
--- Code after the if, if short,
--- is copied into X and Y, so
--- the if is the last thing.
--- Otherwise none.
-def Command.lastIf (r : Env) : Command →
-    Option (List MachineInstruction × Boolean ×
-        List MachineInstruction × List MachineInstruction)
-    -- an if with a jmp:
-    --   ([], e', G(ρ, x),
-    --    G(ρ, y))
-    --   e' = Pb(ρ, e)
-    | ifte e x y =>
-        match (e.pe r).const with
-        | some _ => none
-        | none =>
-            if (x.gen r).length = 0 then none
-            else if (y.gen r).length = 0 then none
-            else some ([], e.pe r, x.gen r, y.gen r)
-
-    -- c₁ ; c₂, ρ₁ = Post(ρ, c₁):
-    -- L(ρ₁, c₂) = (P, ..):
-    --   (G(ρ, c₁) ++ P, ..)
-    -- L(ρ, c₁) = (P, e, X, Y)
-    -- and |G(ρ₁, c₂)| ≤ 16:
-    --   (P, e, X ++ G(ρ₁, c₂),
-    --    Y ++ G(ρ₁, c₂))
-    | seq c1 c2 =>
-        match c2.lastIf (c1.after r) with
-        | some (P, e, X, Y) =>
-            some (c1.gen r ++ P, e, X, Y)
-        | none =>
-            let C2 := c2.gen (c1.after r)
-            if C2.length ≤ 16 then
-                match c1.lastIf r with
-                | some (P, e, X, Y) =>
-                    some (P, e, X ++ C2, Y ++ C2)
-                | none => none
-            else none
-
-    | _ => none
-end
+        | _ =>
+            let Cb := c.emit
+            let n := (Boolean.compile b true 0).length
+            let Bt := Boolean.compile b true (-(Cb.length + n))
+            let Bf := Boolean.compile b false (Cb.length + n)
+            Bf ++ Cb ++ Bt
 
 -- The compiler: simplify the
 -- source (Command.opt), split
@@ -386,10 +278,13 @@ end
 -- close the loops that made
 -- closable, use facts from
 -- conditions (Command.facts),
--- propagate constants again,
--- simplify, close loops, unroll
+-- thread ifs (Command.tifs),
+-- simplify, propagate constants
+-- again, simplify, close loops,
+-- thread ifs, simplify, unroll
 -- loops of assignments
 -- (Command.unroll), simplify,
+-- thread ifs, simplify,
 -- propagate constants into the
 -- unrolled code without
 -- peeling (Command.kprop),
@@ -399,24 +294,29 @@ end
 -- sink assignments
 -- into the ifs after them
 -- (Command.sink), simplify,
--- then 3 rounds of polish, and
--- G(∅, ·), nothing known at
--- the start. Last, jumps that land
--- on a jmp go straight to its
--- target (Thread.pass, twice).
+-- split once more (sinking and
+-- threading show new tests
+-- that settle), simplify,
+-- thread ifs, simplify, then
+-- 3 rounds of
+-- polish, and emit. Last, jumps
+-- that land on a jmp go
+-- straight to its target
+-- (Thread.pass, 8 times).
 
 -- n rounds of: propagate
 -- constants (peeling loops whose
 -- test they simplify), simplify,
--- sink assignments, simplify.
+-- sink assignments, simplify,
+-- thread ifs, simplify.
 -- Sinking puts known values in
 -- front of ifs and loops, so
 -- the next round knows more.
 def Command.polish : Nat → Command → Command
     | 0, c => c
-    | n + 1, c => polish n c.kprop.opt.ra.sink.opt
+    | n + 1, c => polish n c.kprop.opt.ra.sink.opt.tifs.opt
 
 def Command.compile (c : Command) : List MachineInstruction :=
-    Thread.pass (Thread.pass
-        ((Command.polish 3
-          c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.cprop.opt.close.unroll.opt.kprop.opt.split.opt.ra.sink.opt).gen Env.empty))
+    Thread.iter 8
+        (Command.polish 3
+          c.opt.lil.close.cprop.opt.close.band.split.opt.close.facts.tifs.opt.cprop.opt.close.tifs.opt.unroll.opt.tifs.opt.kprop.opt.split.opt.ra.sink.opt.split.opt.tifs.opt).emit
