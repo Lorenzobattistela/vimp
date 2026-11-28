@@ -58,20 +58,22 @@ def Boolean.simp : Boolean → Boolean
 def Command.mkAssign (x : String) (a : Arithmetic) : Command :=
     if a = .var x then skip else assign x a
 
+-- Does c write x before it
+-- reads x?
+def Command.over (x : String) : Command → Bool
+    | assign y b => x == y && !b.reads x
+    | seq c1 _ => c1.over x
+    | _ => false
+
 -- c₁ ; c₂ without skips, and
--- x := a ; x := b becomes
--- x := b when b doesn't read x.
+-- x := a ; c becomes c when c
+-- writes x before reading it.
 def Command.mkSeq : Command → Command → Command
     | skip, c => c
     | c, skip => c
-    | assign x a, assign y b =>
-        if x = y ∧ b.reads x = false
-        then assign y b
-        else seq (assign x a) (assign y b)
-    | assign x a, seq (assign y b) r =>
-        if x = y ∧ b.reads x = false
-        then seq (assign y b) r
-        else seq (assign x a) (seq (assign y b) r)
+    | assign x a, c =>
+        if c.over x then c
+        else seq (assign x a) c
     | c1, c2 => seq c1 c2
 
 -- if with a constant condition.

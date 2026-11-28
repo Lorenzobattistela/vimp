@@ -99,6 +99,27 @@ theorem Command.exec_mkAssign {s : State} (x : String) (a : Arithmetic) :
     exact Exec.skip s
   · exact Exec.assign s x a
 
+-- c writes x before reading
+-- it: x's old value is unseen.
+theorem Command.exec_over {x : String} {v : Nat} :
+    ∀ {c : Command} {s t : State}, c.over x = true →
+      Exec c (State.set s x v) t → Exec c s t
+  | .assign y b, s, t, h, e => by
+    simp only [Command.over, Bool.and_eq_true, beq_iff_eq,
+      Bool.not_eq_eq_eq_not, Bool.not_true] at h
+    obtain ⟨rfl, hr⟩ := h
+    cases e
+    rw [Arithmetic.eval_set_of_reads b x _ s hr, State.set_set]
+    exact Exec.assign s x b
+  | .seq c1 c2, s, t, h, e => by
+    simp only [Command.over] at h
+    cases e with
+    | seq _ s1 _ _ _ e1 e2 =>
+      exact Exec.seq _ _ _ _ _ (Command.exec_over h e1) e2
+  | .skip, _, _, h, _ => by simp [Command.over] at h
+  | .ifte _ _ _, _, _, h, _ => by simp [Command.over] at h
+  | .whil _ _, _, _, h, _ => by simp [Command.over] at h
+
 theorem Command.exec_mkSeq {c1 c2 : Command} {s s1 s2 : State}
     (h1 : Exec c1 s s1) (h2 : Exec c2 s1 s2) :
     Exec (Command.mkSeq c1 c2) s s2 := by
@@ -107,23 +128,9 @@ theorem Command.exec_mkSeq {c1 c2 : Command} {s s1 s2 : State}
   · cases h1; exact h2
   · cases h2; exact h1
   · split
-    · rename_i x a y b hxy
-      obtain ⟨rfl, hr⟩ := hxy
-      cases h1; cases h2
-      rw [Arithmetic.eval_set_of_reads b x _ s hr,
-        State.set_set]
-      exact Exec.assign s x b
-    · exact Exec.seq _ _ _ _ _ h1 h2
-  · split
-    · rename_i x a y b r hxy
-      obtain ⟨rfl, hr⟩ := hxy
+    · rename_i hc
       cases h1
-      cases h2 with
-      | seq _ s3 _ _ _ hb hr2 =>
-        cases hb
-        rw [Arithmetic.eval_set_of_reads b x _ s hr,
-          State.set_set] at hr2
-        exact Exec.seq _ _ _ _ _ (Exec.assign s x b) hr2
+      exact Command.exec_over hc h2
     · exact Exec.seq _ _ _ _ _ h1 h2
   · exact Exec.seq _ _ _ _ _ h1 h2
 

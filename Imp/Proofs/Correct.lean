@@ -5,6 +5,7 @@ import Imp.Proofs.Fold
 import Imp.Proofs.Simp
 import Imp.Proofs.Peel
 import Imp.Proofs.Facts
+import Imp.Proofs.Close
 
 -- Compiler correctness.
 
@@ -697,10 +698,12 @@ theorem Command.emit_correct'
       exact Command.while_test b c hk ih h2 st
 
 -- The form used by Spec:
--- simplify, peel, simplify,
+-- simplify, close loops, peel,
+-- simplify, close loops again,
 -- facts, simplify, then emit.
 -- A run of c is a run of
--- c.opt.cprop.opt.facts.opt,
+-- c.opt.close.cprop.opt.close
+--   .facts.opt,
 -- and emit is correct for
 -- that.
 theorem Command.compile_correct
@@ -710,7 +713,7 @@ theorem Command.compile_correct
     Steps c.compile
       ⟨0, st, s⟩
       ⟨c.compile.length, st, s'⟩ :=
-  Command.emit_correct' c.opt.cprop.opt.facts.opt
+  Command.emit_correct' c.opt.close.cprop.opt.close.facts.opt
     (Command.exec_opt (Command.exec_facts
-      (Command.exec_opt (Command.exec_cprop
-        (Command.exec_opt h))))) st
+      (Command.exec_close (Command.exec_opt (Command.exec_cprop
+        (Command.exec_close (Command.exec_opt h))))))) st

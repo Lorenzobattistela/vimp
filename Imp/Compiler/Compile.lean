@@ -3,6 +3,7 @@ import Imp.Machine.Syntax
 import Imp.Compiler.Simp
 import Imp.Compiler.Peel
 import Imp.Compiler.Facts
+import Imp.Compiler.Close
 
 -- The compiler: IMP to machine
 -- code.
@@ -253,11 +254,15 @@ def Command.emit : Command → List MachineInstruction
             Bf ++ Cb ++ Bt
 
 -- The compiler: simplify the
--- source (Command.opt), then
+-- source (Command.opt), close
+-- counting loops
+-- (Command.close), then
 -- propagate constants and peel
 -- loops (Command.cprop),
--- simplify, use facts from
+-- simplify, close loops the
+-- peeling made closable, use
+-- facts from
 -- conditions (Command.facts),
 -- simplify again and emit.
 def Command.compile (c : Command) : List MachineInstruction :=
-    c.opt.cprop.opt.facts.opt.emit
+    c.opt.close.cprop.opt.close.facts.opt.emit
