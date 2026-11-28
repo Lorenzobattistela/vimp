@@ -37,11 +37,27 @@ def Boolean.mkEq (a b : Arithmetic) : Boolean :=
     | .num n, .num m => if n = m then tru else fal
     | a, b => if a = b then tru else eq a b
 
--- a ≤ b, folded.
+-- a ≤ b, folded. Also, for
+-- n ≥ 1 and y * k with k ≥ 1:
+--   n ≤ a - m   => n + m ≤ a
+--   n ≤ a + m   => n - m ≤ a
+--   a + m ≤ n   => a ≤ n - m
+--   y*k ≤ b - y*j
+--     => y * (k + j) ≤ b
 def Boolean.mkLeq (a b : Arithmetic) : Boolean :=
     match a, b with
     | .num n, .num m => if n ≤ m then tru else fal
     | .num 0, _ => tru
+    | .num n, .sub a (.num m) =>
+        if n = 0 then tru else leq (.num (n + m)) a
+    | .num n, .add a (.num m) =>
+        if n ≤ m then tru else leq (.num (n - m)) a
+    | .add a (.num m), .num n =>
+        if n < m then fal else leq a (.num (n - m))
+    | a, .sub b c =>
+        if c.base = a.base ∧ a.coef ≠ 0
+        then leq (.mul a.base (.num (a.coef + c.coef))) b
+        else if a = .sub b c then tru else leq a (.sub b c)
     | a, b => if a = b then tru else leq a b
 
 -- Simplify a condition;

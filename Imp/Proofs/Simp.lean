@@ -60,14 +60,58 @@ theorem Boolean.eval_mkEq (s : State) (a b : Arithmetic) :
   · split <;> simp_all [Boolean.eval, Arithmetic.eval]
   · split <;> simp_all [Boolean.eval]
 
+theorem Boolean.leq_true (s : State) (a b : Arithmetic) :
+    Boolean.eval s (.leq a b) = true ↔ a.eval s ≤ b.eval s := by
+  simp [Boolean.eval]
+
+-- y * k ≤ b - y * j iff
+-- y * (k + j) ≤ b, for k ≠ 0.
+theorem Simp.mul_le_sub_iff {y k j b : Nat} (hk : k ≠ 0) :
+    y * (k + j) ≤ b ↔ y * k ≤ b - y * j := by
+  rw [Nat.mul_add]
+  by_cases hy : y = 0
+  · subst hy; simp
+  · have : 1 ≤ y * k := Nat.one_le_iff_ne_zero.mpr
+      (Nat.mul_ne_zero hy hk)
+    omega
+
+theorem Arithmetic.leq_sub_base {s : State} {a b c : Arithmetic}
+    (h : c.base = a.base ∧ a.coef ≠ 0) :
+    a.base.eval s * (a.coef + c.coef) ≤ b.eval s ↔
+      a.eval s ≤ b.eval s - c.eval s := by
+  rw [Arithmetic.base_eval s a, Arithmetic.base_eval s c, h.1]
+  exact Simp.mul_le_sub_iff h.2
+
 theorem Boolean.eval_mkLeq (s : State) (a b : Arithmetic) :
     Boolean.eval s (Boolean.mkLeq a b) = Boolean.eval s (.leq a b) := by
+  rw [Bool.eq_iff_iff, Boolean.leq_true]
   unfold Boolean.mkLeq
   split
-  · split <;> rename_i h <;>
-      simp [Boolean.eval, Arithmetic.eval, h]
+  · split <;> simp_all [Boolean.eval, Arithmetic.eval]
   · simp [Boolean.eval, Arithmetic.eval]
-  · split <;> simp_all [Boolean.eval]
+  · split
+    · simp_all
+    · rw [Boolean.leq_true]; simp only [Arithmetic.eval]; omega
+  · split
+    · simp [Boolean.eval, Arithmetic.eval]; omega
+    · rw [Boolean.leq_true]; simp only [Arithmetic.eval]; omega
+  · split
+    · simp [Boolean.eval, Arithmetic.eval]; omega
+    · rw [Boolean.leq_true]; simp only [Arithmetic.eval]; omega
+  · split
+    · rename_i h
+      rw [Boolean.leq_true]
+      simp only [Arithmetic.eval]
+      exact Arithmetic.leq_sub_base h
+    · split
+      · rename_i h
+        simp only [Boolean.eval, true_iff]
+        rw [h]
+        exact Nat.le_refl _
+      · exact Boolean.leq_true s _ _
+  · split
+    · rename_i h; subst h; simp [Boolean.eval]
+    · exact Boolean.leq_true s _ _
 
 -- Simplified conditions
 -- evaluate the same.

@@ -24,6 +24,22 @@ def Arithmetic.mkAdd : Arithmetic → Arithmetic → Arithmetic
     | num m, add x (num n) => add x (num (m + n))
     | a, b => add a b
 
+-- a as y * k: y and k.
+def Arithmetic.base : Arithmetic → Arithmetic
+    | mul y (num _) => y
+    | a => a
+
+def Arithmetic.coef : Arithmetic → Nat
+    | mul _ (num k) => k
+    | _ => 1
+
+-- (x - y) - b.
+def Arithmetic.subSub (x y b : Arithmetic) : Arithmetic :=
+    if y.base = b.base
+    then sub x (mul y.base (num (y.coef + b.coef)))
+    else if sub x y = b then num 0
+    else sub (sub x y) b
+
 -- a - b, simplified (Nat sub
 -- is truncated):
 --   m - n     => (m-n)
@@ -35,6 +51,7 @@ def Arithmetic.mkAdd : Arithmetic → Arithmetic → Arithmetic
 --   (x+y) - y => x
 --   (x+y) - x => y
 --   a - a     => 0
+--   (x-y*k)-y*j => x - y*(k+j)
 def Arithmetic.mkSub : Arithmetic → Arithmetic → Arithmetic
     | num m, num n => num (m - n)
     | a, num 0 => a
@@ -47,6 +64,7 @@ def Arithmetic.mkSub : Arithmetic → Arithmetic → Arithmetic
         if y = b then x
         else if x = b then y
         else sub (add x y) b
+    | sub x y, b => subSub x y b
     | a, b =>
         if a = b then num 0
         else sub a b
